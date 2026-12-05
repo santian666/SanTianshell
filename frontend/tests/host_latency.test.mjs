@@ -120,6 +120,24 @@ test("批量测速跳过已连接的 RDP 主机且 VPS 操作包含端口限速�
   assert.match(layoutSource, /\.host-vps-actions\{display:grid!important;grid-template-columns:repeat\(6,/);
 });
 
+test("弹窗打开时顶部标题栏保持最高层级且不被遮罩拦截拖拽", () => {
+  assert.match(layoutSource, /\.app-titlebar\{position:relative;z-index:120;[^\n]*--wails-draggable:drag/);
+  assert.match(layoutSource, /\.node-modal-chrome-mask::before\{display:none;pointer-events:none\}/);
+});
+
+test("端口限速弹窗具备统一顶栏、10000-60000默认范围、快捷预设与行内调速", () => {
+  const nodeHtml = readFileSync(fileURLToPath(new URL("../src/node-mode/index.html", import.meta.url)), "utf8");
+  const nodeMain = readFileSync(fileURLToPath(new URL("../src/node-mode/main.js", import.meta.url)), "utf8");
+  assert.match(nodeHtml, /id="plQuickMinPort"[^>]*value="10000"/);
+  assert.match(nodeHtml, /id="plQuickMaxPort"[^>]*value="60000"/);
+  assert.match(nodeHtml, /data-pl-preset="50"/);
+  assert.match(nodeHtml, /id="plCustomRuleDrawer"/);
+  assert.doesNotMatch(nodeHtml, /id="plHeaderBadge"/);
+  assert.doesNotMatch(nodeMain, /plHeaderBadge|plDefaultRateInput|plSaveBoundsBtn/);
+  assert.match(nodeMain, /已暂停 \(不限速\)/);
+  assert.match(nodeMain, /data-pl-save-inline/);
+});
+
 test("手动延迟检测失败后会释放检测状态并保留真实原因", async () => {
   const harness = createHarness({
     async CheckHostRTT() {

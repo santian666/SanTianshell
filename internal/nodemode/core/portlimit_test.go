@@ -97,6 +97,20 @@ func TestBuildPortLimitWireRequestValidation(t *testing.T) {
 	}); err == nil || !strings.Contains(err.Error(), "2000") {
 		t.Fatalf("expected oversized set_range to be rejected, got: %v", err)
 	}
+
+	// apply_global defaults to 10000-60000 and converts M rate properly.
+	globalWire, err := buildPortLimitWireRequest(PortLimitActionRequest{
+		Action:      "apply_global",
+		RateText:    "50",
+		DefaultUnit: "Mbps",
+		Unit:        "Mbps",
+	})
+	if err != nil {
+		t.Fatalf("unexpected apply_global error: %v", err)
+	}
+	if globalWire.PortStart != 10000 || globalWire.PortEnd != 60000 || globalWire.RateBps != 6_250_000 {
+		t.Fatalf("unexpected apply_global wire: %+v", globalWire)
+	}
 }
 
 func TestParsePortLimitProbeOutputStates(t *testing.T) {

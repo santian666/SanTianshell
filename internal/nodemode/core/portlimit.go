@@ -160,6 +160,7 @@ type PortLimitActionResponse struct {
 var allowedPortLimitActions = map[string]bool{
 	"status":              true,
 	"diagnostics":         true,
+	"apply_global":        true,
 	"pause":               true,
 	"resume":              true,
 	"set_port":            true,
@@ -287,6 +288,19 @@ func buildPortLimitWireRequest(req PortLimitActionRequest) (portLimitIPCWireRequ
 		}
 		if wire.PortStart > wire.PortEnd {
 			wire.PortStart, wire.PortEnd = wire.PortEnd, wire.PortStart
+		}
+	case "apply_global":
+		if wire.PortStart == 0 {
+			wire.PortStart = 10000
+		}
+		if wire.PortEnd == 0 {
+			wire.PortEnd = 60000
+		}
+		if wire.PortStart > wire.PortEnd {
+			wire.PortStart, wire.PortEnd = wire.PortEnd, wire.PortStart
+		}
+		if wire.Unit != "" && wire.Unit != "Mbps" && wire.Unit != "MB/s" {
+			return portLimitIPCWireRequest{}, errors.New("显示单位仅支持 Mbps 或 MB/s")
 		}
 	case "clear_port":
 		if wire.PortStart == 0 && wire.Port == 0 {
@@ -468,7 +482,23 @@ func (s *Service) GetPortLimitState(alias string) PortLimitState {
 }
 
 func (s *Service) InstallPortLimit(alias string) PortLimitState {
+	// 安装前预先写入默认不限速配置（10000-60000 端口，default_rate_bps=0），确保装完不主动限速，仅在用户设置速率后生效。
 	installCmd := fmt.Sprintf(`set -e
+mkdir -p /etc/portlimit
+cat > /etc/portlimit/config.json <<'EOF'
+{
+  "enabled": true,
+  "port_min": 10000,
+  "port_max": 60000,
+  "default_rate_bps": 0,
+  "display_unit": "Mbps",
+  "direction": "both",
+  "mode": "range",
+  "horizon_ms": 250,
+  "port_overrides": {},
+  "whitelist_ports": []
+}
+EOF
 if command -v curl >/dev/null 2>&1; then
   curl -fsSL %s | bash
 elif command -v wget >/dev/null 2>&1; then
@@ -496,7 +526,7 @@ fi`, portLimitInstallURL, portLimitInstallURL)
 		state = s.GetPortLimitState(alias)
 		if state.State == "running" && state.Status != nil {
 			state.Output = output
-			state.Message = "PortLimit 安装并启动成功"
+			state.Message = "PortLimit 安装成功（当前默认不限速，设置限速值后立即生效）"
 			return state
 		}
 		time.Sleep(600 * time.Millisecond)
@@ -567,6 +597,9 @@ fi`, portLimitBinaryPath, portLimitBinaryPath)
 }
 
 func (s *Service) ExecutePortLimitAction(alias string, req PortLimitActionRequest) PortLimitActionResponse {
+	if strings.EqualFold(strings.TrimSpace(req.Action), "apply_global") {
+		return s.executePortLimitApplyGlobal(alias, req)
+	}
 	wire, err := buildPortLimitWireRequest(req)
 	if err != nil {
 		return PortLimitActionResponse{OK: false, Error: err.Error()}
@@ -605,6 +638,69 @@ func (s *Service) ExecutePortLimitAction(alias string, req PortLimitActionReques
 		}
 	}
 	return resp
+}
+
+func (s *Service) executePortLimitApplyGlobal(alias string, req PortLimitActionRequest) PortLimitActionResponse {
+	unit := strings.TrimSpace(req.Unit)
+	if unit == "" {
+		unit = strings.TrimSpace(req.DefaultUnit)
+	}
+	if unit != "MB/s" {
+		unit = "Mbps"
+	}
+	req.DefaultUnit = unit
+	req.Unit = unit
+	wire, err := buildPortLimitWireRequest(req)
+	if err != nil {
+		return PortLimitActionResponse{OK: false, Error: err.Error()}
+	}
+	steps := []portLimitIPCWireRequest{
+		{Action: "set_unit", Unit: unit},
+		{Action: "set_port_bounds", PortStart: wire.PortStart, PortEnd: wire.PortEnd},
+		{Action: "set_default", RateBps: wire.RateBps},
+	}
+	if wire.RateBps > 0 {
+		steps = append(steps, portLimitIPCWireRequest{Action: "resume"})
+	}
+	var cmds []string
+	for _, step := range steps {
+		raw, err := json.Marshal(step)
+		if err != nil {
+			return PortLimitActionResponse{OK: false, Error: err.Error()}
+		}
+		cmds = append(cmds, buildPortLimitIPCCommand(raw))
+	}
+	res := s.runPortLimitSSHCommand(alias, strings.Join(cmds, "\n"), 30)
+	if !res.Success && strings.TrimSpace(res.Stdout) == "" {
+		return PortLimitActionResponse{
+			OK:    false,
+			Error: firstNonEmpty(res.Message, res.Stderr, "应用全局限速失败"),
+		}
+	}
+	for _, line := range strings.Split(res.Stdout, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "{") || !strings.HasSuffix(trimmed, "}") {
+			continue
+		}
+		var stepResp PortLimitActionResponse
+		if json.Unmarshal([]byte(trimmed), &stepResp) == nil && !stepResp.OK {
+			return stepResp
+		}
+	}
+	refreshed := s.GetPortLimitState(alias)
+	msg := fmt.Sprintf("已取消默认限速（端口范围 %d-%d 当前不限速）", wire.PortStart, wire.PortEnd)
+	if wire.RateBps > 0 {
+		if unit == "MB/s" {
+			msg = fmt.Sprintf("已开启限速：%d-%d 端口每端口限速 %.2f MB/s", wire.PortStart, wire.PortEnd, float64(wire.RateBps)/1_000_000)
+		} else {
+			msg = fmt.Sprintf("已开启限速：%d-%d 端口每端口限速 %.1f Mbps", wire.PortStart, wire.PortEnd, float64(wire.RateBps)/125_000)
+		}
+	}
+	return PortLimitActionResponse{
+		OK:      true,
+		Message: msg,
+		Status:  refreshed.Status,
+	}
 }
 
 func extractLastJSONLine(output string) string {
