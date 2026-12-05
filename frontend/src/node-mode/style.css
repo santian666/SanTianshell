@@ -387,7 +387,7 @@ td {
 .vps-table th:nth-child(8), .vps-table td:nth-child(8) { width: 106px; }
 .vps-table th:nth-child(9), .vps-table td:nth-child(9) { width: 82px; text-align: center; }
 .vps-table th:nth-child(10), .vps-table td:nth-child(10) { width: 96px; text-align: center; }
-.vps-table th:nth-child(11), .vps-table td:nth-child(11) { width: 430px; }
+.vps-table th:nth-child(11), .vps-table td:nth-child(11) { width: 550px; }
 .vps-table td {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -468,6 +468,24 @@ tbody tr:last-child td { border-bottom: 0; }
   gap: 5px;
   flex-wrap: wrap;
   max-width: 540px;
+}
+.vps-table .actions {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(84px, 1fr));
+  gap: 6px;
+  width: 100%;
+  max-width: none;
+}
+.vps-table .actions .btn.small {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  white-space: nowrap;
 }
 .node-actions {
   max-width: none;

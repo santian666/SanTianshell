@@ -117,6 +117,7 @@ test("批量测速跳过已连接的 RDP 主机且 VPS 操作包含端口限速�
   assert.match(batchSource, /=== "rdp" && state\.sessions\[h\.id\]\?\.connected/);
   const buttonsSource = extractFunction("vpsActionButtons");
   assert.match(buttonsSource, /data-vps-action="openPortLimit"/);
+  assert.match(layoutSource, /\.host-vps-actions\{display:grid!important;grid-template-columns:repeat\(6,/);
 });
 
 test("手动延迟检测失败后会释放检测状态并保留真实原因", async () => {
