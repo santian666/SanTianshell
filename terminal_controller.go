@@ -392,6 +392,7 @@ func (a *App) resolveCredential(h remote.Host) remote.Host {
 	if password, exists := a.transientPasswords[h.ID]; exists && (h.AuthType == "" || h.AuthType == "password") {
 		h.Password = password
 	}
+	h = applyEffectiveProxyMode(h, a.settings.ProxyMode)
 	h.JumpFingerprint = a.sshJumpFingerprintLocked(h, true)
 	return h
 }
@@ -761,6 +762,7 @@ func (a *App) startTerminalWithHostGuardedSized(id string, clientEpoch int, h re
 			return err
 		}
 	}
+	shell.SetTunneled(h.ProxyEnabled || strings.TrimSpace(h.SSHJumpHostID) != "" || remote.HasActiveProxyTUN())
 	a.mu.Lock()
 	if a.shuttingDown.Load() || a.shellEpochs[id] != epoch {
 		a.mu.Unlock()

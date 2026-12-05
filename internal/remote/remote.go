@@ -420,7 +420,9 @@ func Latency(h Host) (int64, error) {
 	} else if h.ProxyEnabled {
 		conn, err = dialSOCKS5(h, address, timeout)
 	} else {
-		conn, err = net.DialTimeout("tcp", address, timeout)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		conn, err = dialDirectTCPContext(ctx, address, timeout)
+		cancel()
 	}
 	if err != nil {
 		return -1, err
@@ -781,7 +783,15 @@ type Shell struct {
 	promptNotify   chan struct{}
 	sftpMu         sync.Mutex
 	sftpPtr        sync.Mutex
+	sftpActive     atomic.Int32
+	tunneled       atomic.Bool
 	closed         bool
+}
+
+func (s *Shell) SetTunneled(tunneled bool) {
+	if s != nil {
+		s.tunneled.Store(tunneled)
+	}
 }
 
 func StartShell(h Host, output func(string)) (*Shell, error) {
@@ -1068,26 +1078,35 @@ func (s *Shell) maybeProbeAfterWrite() {
 
 func (s *Shell) runWriteProbe(baselineRx int64) {
 	defer s.probeRunning.Store(false)
-	timer := time.NewTimer(writeProbeWait)
+	isTunneled := s.tunneled.Load() || HasActiveProxyTUN()
+	wait := writeProbeWait
+	probeTimeout := writeProbeTimeout
+	maxAttempts := 2
+	if isTunneled {
+		wait = 3 * time.Second
+		probeTimeout = 8 * time.Second
+		maxAttempts = 3
+	}
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case <-s.probeStop:
 		return
 	case <-timer.C:
 	}
-	if s.isClosed() || s.lastRxUnixNano.Load() > baselineRx {
+	if s.isClosed() || s.lastRxUnixNano.Load() > baselineRx || s.sftpActive.Load() > 0 {
 		return
 	}
-	for attempt := 0; attempt < 2; attempt++ {
-		if s.isClosed() || s.lastRxUnixNano.Load() > baselineRx {
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if s.isClosed() || s.lastRxUnixNano.Load() > baselineRx || s.sftpActive.Load() > 0 {
 			return
 		}
-		if err := sendKeepAlive(s.client, writeProbeTimeout); err == nil {
+		if err := sendKeepAlive(s.client, probeTimeout); err == nil {
 			s.recordRx()
 			return
 		}
 	}
-	if !s.isClosed() && s.lastRxUnixNano.Load() <= baselineRx {
+	if !s.isClosed() && s.lastRxUnixNano.Load() <= baselineRx && s.sftpActive.Load() == 0 {
 		_ = s.client.Close()
 	}
 }
@@ -1542,6 +1561,8 @@ func commandResultFromBuffers(start time.Time, err error, stdout, stderr *capped
 }
 
 func (s *Shell) WithSFTP(fn func(*sftp.Client) error) error {
+	s.sftpActive.Add(1)
+	defer s.sftpActive.Add(-1)
 	s.sftpMu.Lock()
 	defer s.sftpMu.Unlock()
 	s.sftpPtr.Lock()
@@ -1552,7 +1573,12 @@ func (s *Shell) WithSFTP(fn func(*sftp.Client) error) error {
 	client := s.sftp
 	s.sftpPtr.Unlock()
 	if client == nil {
-		fresh, err := sftp.NewClient(s.client)
+		var sftpOpts []sftp.ClientOption
+		if s.tunneled.Load() || HasActiveProxyTUN() {
+			// 代理与 TUN 隧道封装后有效 MTU 往往低于 1420，限制 SFTP 单包为 16KB 避免 PMTU 黑洞分片卡死
+			sftpOpts = append(sftpOpts, sftp.MaxPacketChecked(16*1024), sftp.UseConcurrentWrites(true))
+		}
+		fresh, err := sftp.NewClient(s.client, sftpOpts...)
 		if err != nil {
 			return wrapConnectionError(StageSFTP, fmt.Errorf("启动 SFTP 通道失败: %w", err))
 		}
@@ -1743,8 +1769,7 @@ func DialContext(ctx context.Context, h Host) (*ssh.Client, error) {
 	default:
 		progress.report(StageDNS)
 		progress.report(StageTCP)
-		dialer := net.Dialer{Timeout: connectionTimeout}
-		conn, err = dialer.DialContext(ctx, "tcp", address)
+		conn, err = dialDirectTCPContext(ctx, address, connectionTimeout)
 	}
 	if err != nil {
 		if h.JumpDial != nil {
@@ -1785,6 +1810,8 @@ func DialContext(ctx context.Context, h Host) (*ssh.Client, error) {
 		err = explainSSHHandshakeRejection(address, received, err, h.ProxyEnabled)
 		if h.ProxyEnabled && currentStage == StageSSHHandshake && !strings.Contains(strings.ToLower(received), "exceeded maxstartups") {
 			err = explainProxySSHHandshakeError(address, err)
+		} else if !h.ProxyEnabled && currentStage == StageSSHHandshake && !strings.Contains(strings.ToLower(received), "exceeded maxstartups") {
+			err = explainTUNSSHHandshakeError(address, conn.LocalAddr(), err)
 		}
 		var rejectedErr *PasswordRejectedError
 		if currentStage == StageAuthentication && (h.AuthType == "" || h.AuthType == "password") && h.Password != "" &&
@@ -1810,6 +1837,10 @@ func DialContext(ctx context.Context, h Host) (*ssh.Client, error) {
 	if keepAlive <= 0 {
 		keepAlive = 30
 	}
+	keepAliveTimeout := 5 * time.Second
+	if h.ProxyEnabled || h.JumpDial != nil || HasActiveProxyTUN() {
+		keepAliveTimeout = 10 * time.Second
+	}
 	go func() {
 		ticker := time.NewTicker(time.Duration(keepAlive) * time.Second)
 		defer ticker.Stop()
@@ -1818,7 +1849,7 @@ func DialContext(ctx context.Context, h Host) (*ssh.Client, error) {
 			_ = client.Wait()
 			close(closed)
 		}()
-		monitorKeepAlive(ticker.C, closed, func() error { return sendKeepAlive(client, 5*time.Second) }, func() { _ = client.Close() })
+		monitorKeepAlive(ticker.C, closed, func() error { return sendKeepAlive(client, keepAliveTimeout) }, func() { _ = client.Close() })
 	}()
 	return client, nil
 }

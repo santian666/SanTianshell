@@ -581,6 +581,23 @@ func TestParseSystemProxyAndHTTPConnectFallback(t *testing.T) {
 	}
 }
 
+func TestTUNDetectionHelpersAndDiagnosticMessage(t *testing.T) {
+	if !IsFakeIP(net.ParseIP("198.18.0.25")) || !IsFakeIP(net.ParseIP("198.19.10.1")) {
+		t.Fatal("应识别 198.18.0.0/15 Fake-IP")
+	}
+	if IsFakeIP(net.ParseIP("198.20.0.1")) || IsFakeIP(net.ParseIP("8.8.8.8")) {
+		t.Fatal("不应将公网 IP 误判为 Fake-IP")
+	}
+	if !IsProxyTUNCarrierIP(net.ParseIP("172.19.0.1")) {
+		t.Fatal("应识别 172.19.0.0/16 代理 TUN 地址")
+	}
+	tunAddr := &net.TCPAddr{IP: net.ParseIP("172.19.0.1"), Port: 16891}
+	explained := explainTUNSSHHandshakeError("203.0.113.10:22", tunAddr, fmt.Errorf("ssh: handshake failed: %w", io.EOF))
+	if !strings.Contains(explained.Error(), "TUN 虚拟网卡") || !errors.Is(explained, io.EOF) {
+		t.Fatalf("TUN 劫持诊断信息不符合预期: %v", explained)
+	}
+}
+
 func TestHostKeyConfirmationAndSaveTiming(t *testing.T) {
 	t.Run("未确认时拒绝", func(t *testing.T) {
 		var authenticated atomic.Int32

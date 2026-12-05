@@ -36,7 +36,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const appVersion = "0.1.51"
+const appVersion = "0.1.52"
 
 const (
 	maxAIModelsResponseSize  = 2 << 20
@@ -86,6 +86,7 @@ type Settings struct {
 	Groups            []string       `json:"groups"`
 	Credentials       []Credential   `json:"credentials"`
 	Theme             string         `json:"theme"`
+	ProxyMode         string         `json:"proxyMode,omitempty"`
 	DownloadDirectory string         `json:"downloadDirectory"`
 	AIPresetPrompt    string         `json:"aiPresetPrompt"`
 	AutoStart         bool           `json:"autoStart"`

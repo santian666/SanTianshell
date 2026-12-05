@@ -26,6 +26,14 @@ export function GetSystemProxy() {
   return window['go']['main']['App']['GetSystemProxy']();
 }
 
+export function SetProxyMode(arg1) {
+  return window['go']['main']['App']['SetProxyMode'](arg1);
+}
+
+export function BatchSetHostsProxy(arg1, arg2) {
+  return window['go']['main']['App']['BatchSetHostsProxy'](arg1, arg2);
+}
+
 export function CheckConnectedHostLatency(arg1, arg2) {
   return window['go']['main']['App']['CheckConnectedHostLatency'](arg1, arg2);
 }

@@ -267,6 +267,126 @@ func (a *App) invalidateSSHJumpDependents(upstreamID string) {
 	}
 }
 
+func applyEffectiveProxyMode(h remote.Host, mode string) remote.Host {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "direct":
+		h.ProxyEnabled = false
+	case "system":
+		if strings.TrimSpace(h.SSHJumpHostID) != "" || strings.TrimSpace(h.RDPJumpHostID) != "" {
+			return h
+		}
+		if strings.EqualFold(h.Protocol, "rdp") && (strings.TrimSpace(h.RDPGatewayAddress) != "" || h.RDPGatewayUsage != 0) {
+			return h
+		}
+		addr := strings.TrimSpace(h.Address)
+		if strings.EqualFold(addr, "localhost") {
+			return h
+		}
+		if ip := net.ParseIP(addr); ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
+			return h
+		}
+		if !h.ProxyEnabled {
+			h.ProxyEnabled = true
+			h.ProxyHost = "127.0.0.1"
+			h.ProxyPort = 20808
+			h.ProxyUsername = ""
+			h.ProxyPassword = ""
+		}
+	}
+	return h
+}
+
+func (a *App) SetProxyMode(mode string) (Settings, error) {
+	if err := a.requireUnlocked(); err != nil {
+		return Settings{}, err
+	}
+	normalized := strings.ToLower(strings.TrimSpace(mode))
+	switch normalized {
+	case "", "host":
+		normalized = "host"
+	case "system", "direct":
+	default:
+		return Settings{}, errors.New("无效的全局代理模式")
+	}
+	a.mu.Lock()
+	candidate := cloneSettings(a.settings)
+	candidate.ProxyMode = normalized
+	if err := a.commitSettingsLocked(candidate); err != nil {
+		a.mu.Unlock()
+		return Settings{}, err
+	}
+	settings := settingsForClient(a.settings)
+	a.mu.Unlock()
+	if a.connections != nil {
+		a.connections.CloseAll()
+	}
+	return settings, nil
+}
+
+func (a *App) BatchSetHostsProxy(ids []string, enabled bool) (Settings, error) {
+	if err := a.requireUnlocked(); err != nil {
+		return Settings{}, err
+	}
+	targetSet := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			targetSet[trimmed] = struct{}{}
+		}
+	}
+	if len(targetSet) == 0 {
+		return Settings{}, errors.New("未选择需要操作的主机")
+	}
+	sys := remote.ReadSystemProxy()
+	var changedIDs []string
+	a.mu.Lock()
+	candidate := cloneSettings(a.settings)
+	for i := range candidate.Hosts {
+		h := &candidate.Hosts[i]
+		if _, ok := targetSet[h.ID]; !ok || h.Deleted {
+			continue
+		}
+		if enabled {
+			// 已配置跳板或 RD Gateway 的主机与 SOCKS5 互斥，跳过自动开启以避免冲突
+			if strings.TrimSpace(h.SSHJumpHostID) != "" || strings.TrimSpace(h.RDPJumpHostID) != "" {
+				continue
+			}
+			if strings.EqualFold(h.Protocol, "rdp") && (strings.TrimSpace(h.RDPGatewayAddress) != "" || h.RDPGatewayUsage != 0) {
+				continue
+			}
+			h.ProxyEnabled = true
+			if strings.TrimSpace(h.ProxyHost) == "" {
+				if sys.Enabled && sys.Host != "" {
+					h.ProxyHost = sys.Host
+				} else {
+					h.ProxyHost = "127.0.0.1"
+				}
+			}
+			if h.ProxyPort == 0 {
+				if sys.Enabled && sys.Port > 0 {
+					h.ProxyPort = sys.Port
+				} else {
+					h.ProxyPort = 20808
+				}
+			}
+		} else {
+			h.ProxyEnabled = false
+		}
+		changedIDs = append(changedIDs, h.ID)
+	}
+	if err := a.commitSettingsLocked(candidate); err != nil {
+		a.mu.Unlock()
+		return Settings{}, err
+	}
+	settings := settingsForClient(a.settings)
+	a.mu.Unlock()
+	if a.connections != nil {
+		for _, id := range changedIDs {
+			a.connections.Invalidate(id)
+		}
+	}
+	return settings, nil
+}
+
 func (a *App) GetSystemProxy() remote.SystemProxyInfo {
 	return remote.ReadSystemProxy()
 }
@@ -310,19 +430,18 @@ func (a *App) DetectHostCountry(id string) (Settings, error) {
 		return settingsForClient(a.settings), nil
 	}
 	ip := net.ParseIP(strings.TrimSpace(host.Address))
-	if ip == nil {
-		addresses, err := net.LookupIP(host.Address)
+	if ip == nil || remote.IsFakeIP(ip) {
+		resolveCtx, resolveCancel := context.WithTimeout(context.Background(), 4*time.Second)
+		resolvedIP, err := remote.ResolveRealHostIP(resolveCtx, host.Address, host.ProxyEnabled || a.settings.ProxyMode == "system")
+		resolveCancel()
 		if err != nil {
 			return Settings{}, errors.New("无法解析主机地址")
 		}
-		for _, address := range addresses {
-			if address.IsGlobalUnicast() && !address.IsPrivate() {
-				ip = address
-				break
-			}
+		if resolvedIP != nil && resolvedIP.IsGlobalUnicast() && !resolvedIP.IsPrivate() && !remote.IsFakeIP(resolvedIP) {
+			ip = resolvedIP
 		}
 	}
-	if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+	if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || remote.IsFakeIP(ip) {
 		return Settings{}, errors.New("内网地址无法识别国家")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)

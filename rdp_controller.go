@@ -453,6 +453,13 @@ func (a *App) OpenRDP(id string) (string, error) {
 		tunnelResource = closeFunc(tunnel.Close)
 		forwardErrors = tunnel.Errors()
 		address = net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
+	} else if !gatewayEnabled && remote.ShouldBypassTUNForTarget(h.Address) {
+		if bypassTunnel, localPort, bypassErr := remote.StartDirectBypassForward(h, target); bypassErr == nil {
+			tunnel = bypassTunnel
+			tunnelResource = closeFunc(bypassTunnel.Close)
+			forwardErrors = bypassTunnel.Errors()
+			address = net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
+		}
 	}
 	rdpOptions.Address = address
 	emitStatus := func(event rdp.StatusEvent) {

@@ -49,6 +49,45 @@ func TestSupportsLocalProxyQuickLatency(t *testing.T) {
 	}
 }
 
+func TestGlobalProxyModeAndBatchSetHostsProxy(t *testing.T) {
+	pub := applyEffectiveProxyMode(remote.Host{Address: "8.8.8.8", Protocol: "ssh"}, "system")
+	if !pub.ProxyEnabled || pub.ProxyPort != 20808 {
+		t.Fatalf("公网主机在 system 模式下应自动启用系统代理: %+v", pub)
+	}
+	lan := applyEffectiveProxyMode(remote.Host{Address: "192.168.1.10", Protocol: "ssh"}, "system")
+	if lan.ProxyEnabled {
+		t.Fatalf("内网主机在 system 模式下不应强制走代理: %+v", lan)
+	}
+	dir := applyEffectiveProxyMode(remote.Host{Address: "8.8.8.8", Protocol: "ssh", ProxyEnabled: true}, "direct")
+	if dir.ProxyEnabled {
+		t.Fatalf("direct 模式下应强制关闭代理: %+v", dir)
+	}
+
+	store := &memorySettingsStore{}
+	app := &App{
+		store:       store,
+		unlocked:    true,
+		connections: remote.NewConnectionManager(),
+		settings: Settings{
+			Hosts: []remote.Host{
+				{ID: "h-normal", Name: "Normal", Address: "198.51.100.1", Protocol: "ssh"},
+				{ID: "h-jump", Name: "Jump", Address: "198.51.100.2", Protocol: "ssh", SSHJumpHostID: "h-normal"},
+			},
+		},
+	}
+	updated, err := app.BatchSetHostsProxy([]string{"h-normal", "h-jump"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !updated.Hosts[0].ProxyEnabled || updated.Hosts[1].ProxyEnabled {
+		t.Fatalf("批量开启代理应跳过已配置跳板的主机: %+v", updated.Hosts)
+	}
+	modeUpdated, err := app.SetProxyMode("system")
+	if err != nil || modeUpdated.ProxyMode != "system" {
+		t.Fatalf("设置全局代理模式失败: %+v, err=%v", modeUpdated, err)
+	}
+}
+
 func TestCreateQuickHostCandidateKeepsPasswordInBackend(t *testing.T) {
 	app := &App{unlocked: true, temporaryHosts: map[string]remote.Host{}}
 	host, err := app.CreateQuickHostCandidate("192.0.2.29 root secret ----UK-DO", "option-1")
