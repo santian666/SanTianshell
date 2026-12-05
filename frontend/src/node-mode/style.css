@@ -1938,38 +1938,6 @@ input[type="checkbox"] { width: 18px; height: 18px; }
   padding: 0 16px;
   font-weight: 600;
 }
-.pl-preset-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed rgba(148, 163, 184, 0.22);
-  font-size: 12px;
-}
-.pl-preset-chip {
-  height: 25px;
-  padding: 0 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  color: var(--text);
-  background: rgba(148, 163, 184, 0.12);
-  border: 1px solid var(--line);
-  transition: all 0.15s ease;
-}
-.pl-preset-chip:hover {
-  border-color: var(--primary);
-  color: var(--primary);
-  background: rgba(56, 189, 248, 0.14);
-}
-.pl-preset-chip.active {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: #fff;
-}
 
 .pl-auto-refresh {
   display: inline-flex;

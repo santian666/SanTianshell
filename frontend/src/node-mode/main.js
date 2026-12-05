@@ -2968,7 +2968,7 @@ async function installPortLimitFromModal() {
       portLimitState.status = res.status;
       plSwitchView("manage");
       renderPortLimitPanel(res.status);
-      plShowFeedback("✓ 安装完成！当前默认不限速（覆盖 10000-60000 端口），在上方填写限速多少 M 或点击快捷预设即可开始限速。", false);
+      plShowFeedback("✓ 安装完成！当前默认不限速（覆盖 10000-60000 端口），在上方填写限速多少 M 并点击“开始限速”即可生效。", false);
       el("plQuickRateInput")?.focus();
     } else {
       applyPortLimitStateResult(res);
@@ -3048,18 +3048,6 @@ async function uninstallPortLimitFromModal() {
     portLimitState.busy = false;
     if (btn) { btn.disabled = false; btn.textContent = "卸载"; }
   }
-}
-
-function plSyncPresetChips(unit, defaultBps, enabled) {
-  const activeVal = enabled && defaultBps > 0
-    ? (unit === "MB/s" ? defaultBps / 1000000 : defaultBps / 125000)
-    : 0;
-  document.querySelectorAll("#plGlobalHeroCard [data-pl-preset]").forEach((chip) => {
-    const num = Number(chip.dataset.plPreset || 0);
-    chip.textContent = unit === "MB/s" ? `${num}MB/s` : `${num}M`;
-    chip.title = `一键将默认端口范围设为每端口限速 ${num} ${unit}`;
-    chip.classList.toggle("active", activeVal > 0 && Math.abs(activeVal - num) < 0.001);
-  });
 }
 
 function renderPortLimitPanel(st) {
@@ -3168,7 +3156,6 @@ function renderPortLimitPanel(st) {
   if (quickUnlimitBtn) {
     quickUnlimitBtn.disabled = enabled && defaultBps === 0;
   }
-  plSyncPresetChips(quickUnit?.value || unit, defaultBps, enabled);
 
   const overrideBadge = el("plOverrideCountBadge");
   if (overrideBadge) {
@@ -5717,32 +5704,9 @@ on("plRefreshDiagBtn", "click", loadPortLimitDiagnostics);
 on("plQuickUnitSelect", "change", () => {
   const selectedUnit = el("plQuickUnitSelect")?.value || "Mbps";
   const cfg = portLimitState.status?.config;
-  plSyncPresetChips(selectedUnit, Number(cfg?.default_rate_bps || 0), Boolean(cfg?.enabled));
   if (cfg && cfg.display_unit !== selectedUnit && !portLimitState.busy) {
     runPortLimitAction({ action: "set_unit", unit: selectedUnit });
   }
-});
-el("plGlobalHeroCard")?.addEventListener("click", (event) => {
-  const chip = event.target.closest("[data-pl-preset]");
-  if (!chip || portLimitState.busy) return;
-  const preset = String(chip.dataset.plPreset || "").trim();
-  if (!preset) return;
-  if (el("plQuickRateInput")) el("plQuickRateInput").value = preset;
-  const start = Number(el("plQuickMinPort")?.value || 10000);
-  const end = Number(el("plQuickMaxPort")?.value || 60000);
-  const unit = el("plQuickUnitSelect")?.value || "Mbps";
-  if (!start || !end || start < 1 || end > 65535) {
-    plShowFeedback("请输入有效的端口范围（1-65535）", true);
-    return;
-  }
-  runPortLimitAction({
-    action: "apply_global",
-    port_start: start,
-    port_end: end,
-    unit,
-    default_unit: unit,
-    rate_text: preset,
-  });
 });
 on("plQuickApplyGlobalBtn", "click", () => {
   const start = Number(el("plQuickMinPort")?.value || 10000);
