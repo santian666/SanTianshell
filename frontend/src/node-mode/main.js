@@ -1185,6 +1185,7 @@ function renderVPS() {
         <button class="btn small outline" data-vps-action="log" data-alias="${escapeHtml(alias)}">日志</button>
         <button class="btn small outline" data-vps-action="modify" data-alias="${escapeHtml(alias)}">修改落地</button>
         <button class="btn small outline-success" data-vps-action="traffic" data-alias="${escapeHtml(alias)}">流量</button>
+        <button class="btn small outline-warning" data-vps-action="portlimit" data-alias="${escapeHtml(alias)}">端口限速</button>
         <button class="btn small slate" data-vps-action="backups" data-alias="${escapeHtml(alias)}">备份还原</button>
         <button class="btn small danger" data-vps-action="delete" data-alias="${escapeHtml(alias)}">删除</button>
       </div></td>
@@ -1212,6 +1213,7 @@ function wireVPSTable() {
       log: () => viewSingboxLog(alias),
       modify: () => openModifyOutbound(alias),
       traffic: () => trafficRank(alias),
+      portlimit: () => openPortLimit(alias),
       backups: () => openBackups(alias),
       delete: () => deleteVPS(alias, button),
     };
@@ -2692,6 +2694,564 @@ function openNodes(alias) {
   el("nodeAliasFilter").value = "";
   setView("nodes");
 }
+
+let portLimitAutoTimer = 0;
+const portLimitState = {
+  alias: "",
+  requestId: 0,
+  busy: false,
+  tab: "ports",
+  status: null,
+  diagnostics: null,
+};
+
+function plFormatRate(bps, unit = "Mbps", showDual = false) {
+  const num = Number(bps || 0);
+  if (!num) return "不限速";
+  const mbps = num / 125000;
+  const mb = num / 1000000;
+  if (showDual) {
+    return unit === "MB/s"
+      ? `${mb.toFixed(2)} MB/s (${mbps.toFixed(1)} Mbps)`
+      : `${mbps.toFixed(1)} Mbps (${mb.toFixed(2)} MB/s)`;
+  }
+  if (unit === "MB/s") {
+    if (num >= 1000000) return `${mb.toFixed(2)} MB/s`;
+    if (num >= 1000) return `${(num / 1000).toFixed(1)} KB/s`;
+    return `${num} B/s`;
+  }
+  if (mbps >= 1000) return `${(mbps / 1000).toFixed(2)} Gbps`;
+  if (mbps >= 1) return `${mbps.toFixed(1)} Mbps`;
+  if (num * 8 >= 1000) return `${((num * 8) / 1000).toFixed(1)} Kbps`;
+  return `${num * 8} bps`;
+}
+
+function plFormatLiveRate(bps, unit = "Mbps") {
+  const num = Number(bps || 0);
+  if (!num) return unit === "MB/s" ? "0 B/s" : "0 bps";
+  return plFormatRate(num, unit, false);
+}
+
+function plFormatUptime(sec) {
+  const total = Math.max(0, Number(sec || 0));
+  const d = Math.floor(total / 86400);
+  const h = Math.floor((total % 86400) / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (d > 0) return `${d}天 ${h}小时`;
+  if (h > 0) return `${h}小时 ${m}分`;
+  if (m > 0) return `${m}分 ${s}秒`;
+  return `${s}秒`;
+}
+
+function plShowFeedback(message, isError = false) {
+  const box = el("plActionFeedback");
+  if (!box) return;
+  if (!message) {
+    box.classList.add("hidden");
+    box.textContent = "";
+    return;
+  }
+  box.textContent = message;
+  box.classList.toggle("error", Boolean(isError));
+  box.classList.remove("hidden");
+}
+
+function plSetHeaderBadge(text, variant = "muted") {
+  const badge = el("plHeaderBadge");
+  if (!badge) return;
+  badge.textContent = text;
+  badge.className = `badge ${variant}`;
+}
+
+function plSwitchView(mode) {
+  el("plLoadingView")?.classList.toggle("hidden", mode !== "loading");
+  el("plInstallView")?.classList.toggle("hidden", mode !== "install");
+  el("plManageView")?.classList.toggle("hidden", mode !== "manage");
+}
+
+function plSetTab(tab) {
+  portLimitState.tab = tab;
+  document.querySelectorAll("#plTabs .debug-tab").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.plTab === tab);
+  });
+  el("plTabPorts")?.classList.toggle("hidden", tab !== "ports");
+  el("plTabSettings")?.classList.toggle("hidden", tab !== "settings");
+  el("plTabDiagnostics")?.classList.toggle("hidden", tab !== "diagnostics");
+  if (tab === "diagnostics" && !portLimitState.diagnostics && portLimitState.status) {
+    loadPortLimitDiagnostics();
+  }
+}
+
+function stopPortLimitAutoRefresh() {
+  if (portLimitAutoTimer) {
+    window.clearInterval(portLimitAutoTimer);
+    portLimitAutoTimer = 0;
+  }
+  if (el("plAutoRefresh")) el("plAutoRefresh").checked = false;
+}
+
+function closePortLimitModal() {
+  stopPortLimitAutoRefresh();
+  portLimitState.requestId += 1;
+  portLimitState.alias = "";
+  portLimitState.status = null;
+  portLimitState.diagnostics = null;
+  el("portLimitModal")?.classList.add("hidden");
+}
+
+function openPortLimit(alias) {
+  stopPortLimitAutoRefresh();
+  portLimitState.alias = alias;
+  portLimitState.requestId += 1;
+  portLimitState.status = null;
+  portLimitState.diagnostics = null;
+  portLimitState.tab = "ports";
+  setText("plModalTitle", `PortLimit 端口限速管理 - ${alias}`);
+  plSetHeaderBadge("检测中", "muted");
+  plShowFeedback("");
+  el("plInstallLogWrap")?.classList.add("hidden");
+  setText("plInstallLog", "");
+  setText("plInstallStatusMsg", "");
+  setText("plLoadingText", `正在连接 ${alias} 检测 PortLimit 状态...`);
+  plSwitchView("loading");
+  plSetTab("ports");
+  el("portLimitModal")?.classList.remove("hidden");
+  // 不阻塞 openPortLimit 返回，确保从 Shell 模式唤起时加载期间也能随时点击关闭遮罩。
+  void refreshPortLimitState(false);
+}
+
+async function refreshPortLimitState(silent = false) {
+  const alias = portLimitState.alias;
+  if (!alias) return;
+  const reqId = ++portLimitState.requestId;
+  if (!silent && !portLimitState.status) {
+    plSwitchView("loading");
+    setText("plLoadingText", `正在获取 ${alias} 的 PortLimit 状态...`);
+  }
+  try {
+    const res = await api.GetPortLimitState(alias);
+    if (reqId !== portLimitState.requestId || alias !== portLimitState.alias) return;
+    applyPortLimitStateResult(res);
+  } catch (err) {
+    if (reqId !== portLimitState.requestId || alias !== portLimitState.alias) return;
+    const msg = frontendErrorMessage(err, "获取 PortLimit 状态失败");
+    plSetHeaderBadge("连接失败", "danger");
+    plSwitchView("install");
+    setText("plInstallHeading", `无法获取 ${alias} 的 PortLimit 状态`);
+    setText("plInstallDesc", msg);
+    el("plInstallBtn")?.classList.remove("hidden");
+    el("plStartServiceBtn")?.classList.add("hidden");
+    setText("plInstallStatusMsg", msg);
+  }
+}
+
+function applyPortLimitStateResult(res) {
+  if (res?.state === "running" && res.status) {
+    portLimitState.status = res.status;
+    plSwitchView("manage");
+    renderPortLimitPanel(res.status);
+    return;
+  }
+  portLimitState.status = null;
+  plSwitchView("install");
+  const installBtn = el("plInstallBtn");
+  const startBtn = el("plStartServiceBtn");
+  if (res?.state === "stopped" || res?.installed) {
+    plSetHeaderBadge("服务未运行", "warning");
+    setText("plInstallHeading", "PortLimit 已安装，但后台服务未运行");
+    setText("plInstallDesc", "可直接启动 systemd 后台服务（portlimit.service），或点击重新安装以修复配置与内核钩子。");
+    if (installBtn) {
+      installBtn.textContent = "重新安装";
+      installBtn.classList.remove("hidden");
+    }
+    startBtn?.classList.remove("hidden");
+  } else if (res?.state === "error") {
+    plSetHeaderBadge("检测异常", "danger");
+    setText("plInstallHeading", "PortLimit 检测异常");
+    setText("plInstallDesc", res.message || "检测失败，请确认 VPS 网络连通或点击一键安装。");
+    if (installBtn) {
+      installBtn.textContent = "一键自动安装";
+      installBtn.classList.remove("hidden");
+    }
+    startBtn?.classList.add("hidden");
+  } else {
+    plSetHeaderBadge("未安装", "muted");
+    setText("plInstallHeading", "当前 VPS 尚未安装 PortLimit 端口限速");
+    setText("plInstallDesc", "PortLimit 是基于 Linux eBPF (TC EDT) / nftables 的低开销内核级单端口限速工具。点击下方按钮自动安装后，将直接在本弹窗内展示完整管理面板，无需登录 VPS。");
+    if (installBtn) {
+      installBtn.textContent = "一键自动安装";
+      installBtn.classList.remove("hidden");
+    }
+    startBtn?.classList.add("hidden");
+  }
+  setText("plInstallStatusMsg", res?.message || "");
+  if (res?.output) {
+    setText("plInstallLog", res.output);
+    el("plInstallLogWrap")?.classList.remove("hidden");
+  }
+}
+
+async function installPortLimitFromModal() {
+  const alias = portLimitState.alias;
+  if (!alias || portLimitState.busy) return;
+  portLimitState.busy = true;
+  const installBtn = el("plInstallBtn");
+  const startBtn = el("plStartServiceBtn");
+  const recheckBtn = el("plRecheckBtn");
+  if (installBtn) { installBtn.disabled = true; installBtn.textContent = "正在自动安装..."; }
+  if (startBtn) startBtn.disabled = true;
+  if (recheckBtn) recheckBtn.disabled = true;
+  plSetHeaderBadge("安装中", "warning");
+  setText("plInstallStatusMsg", "正在远程下载并执行 PortLimit 安装脚本（预计 5~20 秒）...");
+  try {
+    const res = await api.InstallPortLimit(alias);
+    if (alias !== portLimitState.alias) return;
+    if (res?.output) {
+      setText("plInstallLog", res.output);
+      el("plInstallLogWrap")?.classList.remove("hidden");
+    }
+    if (res?.state === "running" && res.status) {
+      portLimitState.status = res.status;
+      plSwitchView("manage");
+      renderPortLimitPanel(res.status);
+      plShowFeedback("PortLimit 安装并启动成功，已开启默认限速策略！", false);
+    } else {
+      applyPortLimitStateResult(res);
+    }
+  } catch (err) {
+    if (alias !== portLimitState.alias) return;
+    const msg = frontendErrorMessage(err, "自动安装失败");
+    plSetHeaderBadge("安装失败", "danger");
+    setText("plInstallStatusMsg", msg);
+  } finally {
+    portLimitState.busy = false;
+    if (installBtn) {
+      installBtn.disabled = false;
+      installBtn.textContent = "一键自动安装";
+    }
+    if (startBtn) startBtn.disabled = false;
+    if (recheckBtn) recheckBtn.disabled = false;
+  }
+}
+
+async function startPortLimitServiceFromModal() {
+  const alias = portLimitState.alias;
+  if (!alias || portLimitState.busy) return;
+  portLimitState.busy = true;
+  const btn = el("plStartServiceBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "启动中..."; }
+  setText("plInstallStatusMsg", "正在启动 portlimit.service ...");
+  try {
+    const res = await api.StartPortLimitService(alias);
+    if (alias !== portLimitState.alias) return;
+    applyPortLimitStateResult(res);
+    if (res?.state === "running") {
+      plShowFeedback("PortLimit 后台服务已启动", false);
+    }
+  } catch (err) {
+    setText("plInstallStatusMsg", frontendErrorMessage(err, "启动服务失败"));
+  } finally {
+    portLimitState.busy = false;
+    if (btn) { btn.disabled = false; btn.textContent = "启动后台服务"; }
+  }
+}
+
+async function uninstallPortLimitFromModal() {
+  const alias = portLimitState.alias;
+  if (!alias || portLimitState.busy) return;
+  const confirmed = await showConfirmModal(
+    `确定从 VPS “${alias}” 彻底卸载 PortLimit 并清理所有内核限速规则与开机自启吗？`,
+    { title: "卸载 PortLimit", okText: "确认卸载", okClass: "danger" },
+  );
+  if (!confirmed) return;
+  stopPortLimitAutoRefresh();
+  portLimitState.busy = true;
+  const btn = el("plUninstallBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "卸载中..."; }
+  try {
+    const res = await api.UninstallPortLimit(alias);
+    if (alias !== portLimitState.alias) return;
+    if (!res?.success) {
+      plShowFeedback(res?.message || res?.stderr || "卸载失败", true);
+      return;
+    }
+    portLimitState.status = null;
+    portLimitState.diagnostics = null;
+    applyPortLimitStateResult({
+      success: true,
+      alias,
+      state: "not_installed",
+      installed: false,
+      message: res.message || "PortLimit 已彻底卸载",
+      output: [res.stdout, res.stderr].filter(Boolean).join("\n").trim(),
+    });
+  } catch (err) {
+    plShowFeedback(frontendErrorMessage(err, "卸载失败"), true);
+  } finally {
+    portLimitState.busy = false;
+    if (btn) { btn.disabled = false; btn.textContent = "卸载"; }
+  }
+}
+
+function renderPortLimitPanel(st) {
+  if (!st || !st.config) return;
+  const cfg = st.config;
+  const unit = cfg.display_unit || "Mbps";
+  const enabled = Boolean(cfg.enabled);
+
+  plSetHeaderBadge(enabled ? "运行中" : "已暂停", enabled ? "success" : "warning");
+  const pill = el("plLiveStatusPill");
+  if (pill) {
+    pill.textContent = enabled ? "● 运行中 (限速生效)" : "● 已暂停 (全端口放行)";
+    pill.classList.toggle("paused", !enabled);
+  }
+  const memMB = (Number(st.mem_alloc_bytes || 0) / (1024 * 1024)).toFixed(1);
+  setText("plMetaSummary", `v${st.version || "—"} · 运行 ${plFormatUptime(st.uptime_seconds)} · 内存 ${memMB} MB`);
+
+  const pauseBtn = el("plPauseToggleBtn");
+  if (pauseBtn) {
+    pauseBtn.textContent = enabled ? "暂停限速" : "恢复限速";
+    pauseBtn.className = enabled ? "btn small warning" : "btn small success";
+  }
+
+  const dirLabels = { both: "双向独立限速", egress: "仅出站(下载)", ingress: "仅入站(上传)" };
+  const modeLabel = cfg.mode === "auto" ? "智能监听模式" : "全范围预限速";
+  setText("plKpiDefault", `${plFormatRate(cfg.default_rate_bps, unit)} · ${cfg.port_min}-${cfg.port_max}`);
+  setText("plKpiModeDir", `${modeLabel} · ${dirLabels[cfg.direction] || cfg.direction}`);
+
+  const overridesCount = Object.keys(cfg.port_overrides || {}).length;
+  setText("plKpiCounts", `${st.active_limited_count || 0} / ${st.listening_in_range || 0} / ${overridesCount}`);
+  const sshPorts = (st.ssh_protected_ports || []).join(", ") || "无";
+  setText("plKpiProtected", `SSH 自动免限速: ${sshPorts}`);
+
+  setText("plKpiTx", plFormatLiveRate(st.total_tx_rate_bps, unit));
+  setText("plKpiRx", `实时总上行 (入站 RX): ${plFormatLiveRate(st.total_rx_rate_bps, unit)}`);
+
+  const eng = st.engine || {};
+  setText("plKpiEngine", eng.backend || "—");
+  const nics = (eng.attachments || []).map((a) => `${a.name}[${a.root_qdisc || "-"} → ${a.egress_mode || "-"}]`).join(", ");
+  setText("plKpiNics", nics || "等待网卡挂载...");
+
+  const fbBanner = el("plFallbackBanner");
+  if (fbBanner) {
+    const warnings = [];
+    if (eng.fallback_note) {
+      warnings.push(`引擎提示：${eng.fallback_note}`);
+    }
+    const aliasNodes = (state.nodes || []).filter((n) => n.vpsAlias === portLimitState.alias && Number(n.listenPort) > 0);
+    const whitelistSet = new Set((cfg.whitelist_ports || []).map(Number));
+    const overrideMap = cfg.port_overrides || {};
+    const outOfRangePorts = aliasNodes
+      .map((n) => Number(n.listenPort))
+      .filter((p) => (p < Number(cfg.port_min || 0) || p > Number(cfg.port_max || 0)) && !whitelistSet.has(p) && overrideMap[String(p)] === undefined);
+    if (outOfRangePorts.length) {
+      const uniq = [...new Set(outOfRangePorts)].sort((a, b) => a - b);
+      warnings.push(`检测到本机有 ${uniq.length} 个 Sing-box 节点端口（${uniq.slice(0, 6).join(", ")}${uniq.length > 6 ? "…" : ""}）位于默认控速范围 ${cfg.port_min}-${cfg.port_max} 之外，未受默认限速覆盖。`);
+    }
+    if (warnings.length) {
+      fbBanner.textContent = warnings.join(" ｜ ");
+      fbBanner.classList.remove("hidden");
+    } else {
+      fbBanner.classList.add("hidden");
+    }
+  }
+
+  // Sync settings inputs only if user isn't actively editing them.
+  const active = document.activeElement;
+  const defInput = el("plDefaultRateInput");
+  if (defInput && active !== defInput) {
+    defInput.value = cfg.default_rate_bps ? plFormatRate(cfg.default_rate_bps, unit) : "0";
+  }
+  const boundMin = el("plBoundMin");
+  const boundMax = el("plBoundMax");
+  if (boundMin && active !== boundMin) boundMin.value = String(cfg.port_min || 10000);
+  if (boundMax && active !== boundMax) boundMax.value = String(cfg.port_max || 60000);
+  if (el("plDirectionSelect") && active !== el("plDirectionSelect")) el("plDirectionSelect").value = cfg.direction || "both";
+  if (el("plModeSelect") && active !== el("plModeSelect")) el("plModeSelect").value = cfg.mode || "range";
+  el("plUnitMbpsBtn")?.classList.toggle("primary", unit === "Mbps");
+  el("plUnitMbpsBtn")?.classList.toggle("secondary", unit !== "Mbps");
+  el("plUnitMBpsBtn")?.classList.toggle("primary", unit === "MB/s");
+  el("plUnitMBpsBtn")?.classList.toggle("secondary", unit !== "MB/s");
+
+  renderPortLimitWhitelist(cfg.whitelist_ports || []);
+  renderPortLimitPortsTable(st);
+}
+
+function renderPortLimitWhitelist(ports) {
+  const wrap = el("plWhitelistChips");
+  if (!wrap) return;
+  if (!ports.length) {
+    wrap.innerHTML = `<span class="muted">暂无自定义白名单端口</span>`;
+    return;
+  }
+  wrap.innerHTML = ports.map((p) => (
+    `<span class="pl-chip"><span>${escapeHtml(p)}</span><button type="button" data-pl-rm-wl="${escapeHtml(p)}" title="移出白名单">×</button></span>`
+  )).join("");
+}
+
+function renderPortLimitPortsTable(st) {
+  const tbody = el("plPortRows");
+  if (!tbody || !st) return;
+  const unit = st.config?.display_unit || "Mbps";
+  const keyword = String(el("plPortFilter")?.value || "").trim().toLowerCase();
+  const sortTraffic = Boolean(el("plSortByTraffic")?.checked);
+
+  // Build map of local Sing-box nodes for current VPS so users can immediately see which node owns each port.
+  const nodeByPort = new Map();
+  (state.nodes || []).forEach((n) => {
+    if (n.vpsAlias === portLimitState.alias && Number(n.listenPort) > 0 && !nodeByPort.has(Number(n.listenPort))) {
+      nodeByPort.set(Number(n.listenPort), n);
+    }
+  });
+
+  let ports = Array.isArray(st.ports) ? st.ports.slice() : [];
+  if (keyword) {
+    ports = ports.filter((item) => {
+      const node = nodeByPort.get(Number(item.port));
+      const nodeText = node ? `${node.tag || ""} ${nodeProtocolLabel(node)}`.toLowerCase() : "";
+      return String(item.port).includes(keyword) || nodeText.includes(keyword);
+    });
+  }
+  if (sortTraffic) {
+    ports.sort((a, b) => ((b.tx_rate_bps + b.rx_rate_bps) - (a.tx_rate_bps + a.rx_rate_bps)) || (a.port - b.port));
+  } else {
+    ports.sort((a, b) => a.port - b.port);
+  }
+  const totalFiltered = ports.length;
+  const maxRender = 300;
+  const rendered = ports.slice(0, maxRender);
+  setText(
+    "plPortTableSummary",
+    totalFiltered > maxRender
+      ? `显示前 ${maxRender} / ${totalFiltered} 个匹配端口（输入端口号或节点名可精确筛选）`
+      : `显示 ${rendered.length} / ${(st.ports || []).length} 个活跃或自定义端口`,
+  );
+
+  if (!rendered.length) {
+    tbody.innerHTML = `<tr><td colspan="8" class="muted center">当前范围内暂无活跃监听端口或自定义规则（可直接用上方表单对任意端口预设限速）</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = rendered.map((pv) => {
+    const proto = pv.tcp && pv.udp ? "TCP/UDP" : pv.tcp ? "TCP" : pv.udp ? "UDP" : "-";
+    const tags = [];
+    if (pv.listening) tags.push(`<span class="pl-tag listen">监听中</span>`);
+    if (pv.custom_override) tags.push(`<span class="pl-tag custom">自定义</span>`);
+    if (pv.whitelisted) tags.push(`<span class="pl-tag whitelist">白名单</span>`);
+    if (pv.ssh_protected) tags.push(`<span class="pl-tag ssh">SSH保护</span>`);
+    const sbNode = nodeByPort.get(Number(pv.port));
+    if (sbNode) {
+      tags.push(`<span class="pl-tag" title="${escapeHtml(sbNode.tag || sbNode.fileName || "")}">${escapeHtml(nodeProtocolLabel(sbNode))}${sbNode.tag ? ` · ${escapeHtml(String(sbNode.tag).slice(0, 14))}` : ""}</span>`);
+    }
+    const limitText = (pv.whitelisted || pv.ssh_protected)
+      ? "免限速"
+      : plFormatRate(pv.effective_rate_bps, unit);
+    const ecn = (pv.egress_ecn || 0) + (pv.ingress_ecn || 0);
+    const drops = (pv.egress_drops || 0) + (pv.ingress_drops || 0);
+    return `<tr>
+      <td class="code"><strong>${pv.port}</strong></td>
+      <td class="code">${proto}</td>
+      <td><div class="pl-port-tags">${tags.join("") || '<span class="pl-tag">范围默认</span>'}</div></td>
+      <td class="code">${escapeHtml(limitText)}</td>
+      <td class="code">${escapeHtml(plFormatLiveRate(pv.tx_rate_bps, unit))}</td>
+      <td class="code">${escapeHtml(plFormatLiveRate(pv.rx_rate_bps, unit))}</td>
+      <td class="code">${ecn} / ${drops}</td>
+      <td><div class="pl-row-actions">
+        <button class="btn small secondary" type="button" data-pl-fill-port="${pv.port}">调速</button>
+        <button class="btn small outline-success" type="button" data-pl-unlimit-port="${pv.port}">不限速</button>
+        ${pv.custom_override ? `<button class="btn small outline-warning" type="button" data-pl-clear-port="${pv.port}">恢复默认</button>` : ""}
+      </div></td>
+    </tr>`;
+  }).join("");
+}
+
+async function runPortLimitAction(req) {
+  const alias = portLimitState.alias;
+  if (!alias || portLimitState.busy) return;
+  portLimitState.busy = true;
+  plShowFeedback("正在应用配置...");
+  try {
+    const payload = {
+      default_unit: portLimitState.status?.config?.display_unit || "Mbps",
+      ...req,
+    };
+    const resp = await api.ExecutePortLimitAction(alias, payload);
+    if (alias !== portLimitState.alias) return;
+    if (!resp?.ok) {
+      plShowFeedback(resp?.error || "操作失败", true);
+      return;
+    }
+    if (resp.status) {
+      portLimitState.status = resp.status;
+      renderPortLimitPanel(resp.status);
+    } else {
+      await refreshPortLimitState(true);
+    }
+    plShowFeedback(resp.message || "操作成功", false);
+  } catch (err) {
+    plShowFeedback(frontendErrorMessage(err, "执行操作失败"), true);
+  } finally {
+    portLimitState.busy = false;
+  }
+}
+
+async function loadPortLimitDiagnostics() {
+  const alias = portLimitState.alias;
+  if (!alias) return;
+  const body = el("plDiagBody");
+  if (body) body.innerHTML = `<div class="muted center" style="padding:24px;">正在采集系统与内核队列诊断信息...</div>`;
+  try {
+    const resp = await api.ExecutePortLimitAction(alias, { action: "diagnostics" });
+    if (alias !== portLimitState.alias) return;
+    if (!resp?.ok || !resp.diagnostics) {
+      if (body) body.innerHTML = `<div class="status-fail center" style="padding:20px;">${escapeHtml(resp?.error || "获取诊断失败")}</div>`;
+      return;
+    }
+    portLimitState.diagnostics = resp.diagnostics;
+    renderPortLimitDiagnostics(resp.diagnostics);
+  } catch (err) {
+    if (body) body.innerHTML = `<div class="status-fail center" style="padding:20px;">${escapeHtml(frontendErrorMessage(err, "获取诊断失败"))}</div>`;
+  }
+}
+
+function renderPortLimitDiagnostics(diag) {
+  const body = el("plDiagBody");
+  if (!body || !diag) return;
+  const sys = diag.system || {};
+  const eng = diag.engine || {};
+  const nics = Array.isArray(sys.nics) ? sys.nics : [];
+  const memAlloc = (Number(diag.mem_alloc_bytes || 0) / (1024 * 1024)).toFixed(2);
+  const memSys = (Number(diag.mem_sys_bytes || 0) / (1024 * 1024)).toFixed(2);
+  const nicRows = nics.length
+    ? nics.map((n) => `<tr>
+        <td class="code">${escapeHtml(n.name)}</td>
+        <td class="code">${n.mtu || "-"}</td>
+        <td class="code">${escapeHtml(n.root_qdisc || "-")}</td>
+        <td>${n.supports_fq ? '<span class="badge success">支持 fq/EDT</span>' : '<span class="badge warning">非 fq</span>'}</td>
+        <td class="code">${n.ip_count || 0}</td>
+      </tr>`).join("")
+    : `<tr><td colspan="5" class="muted center">未检测到外部网卡</td></tr>`;
+
+  body.innerHTML = `
+    <div class="pl-diag-grid">
+      <div class="pl-diag-item"><span>PortLimit 版本 / 运行时长</span><strong>v${escapeHtml(diag.version || "—")} · ${plFormatUptime(diag.uptime_seconds)}</strong></div>
+      <div class="pl-diag-item"><span>Linux 内核版本</span><strong>${escapeHtml(sys.kernel_version || "—")}</strong></div>
+      <div class="pl-diag-item"><span>TCP 拥塞控制 / 默认队列</span><strong>${escapeHtml(sys.congestion_control || "—")} / ${escapeHtml(sys.default_qdisc || "—")}</strong></div>
+      <div class="pl-diag-item"><span>数据面引擎 / EDT / ECN</span><strong>${escapeHtml(eng.backend || "—")} · EDT:${eng.edt_supported ? "是" : "否"} · ECN:${eng.ecn_supported ? "是" : "否"}</strong></div>
+      <div class="pl-diag-item"><span>Sing-box 状态 / SSH 保护端口</span><strong>${sys.singbox_running ? "运行中" : "未运行"} · [${escapeHtml((sys.ssh_protected_ports || []).join(", ") || "无")}]</strong></div>
+      <div class="pl-diag-item"><span>守护进程内存 / Goroutines</span><strong>${memAlloc} MB (Sys ${memSys} MB) · ${diag.goroutines || 0}</strong></div>
+    </div>
+    ${diag.last_error ? `<div class="pl-inline-banner">最近告警：${escapeHtml(diag.last_error)}</div>` : ""}
+    <div class="table-card flat">
+      <table class="pl-ports-table">
+        <thead><tr><th>网卡名</th><th>MTU</th><th>Root Qdisc</th><th>EDT 无损兼容</th><th>IP 数量</th></tr></thead>
+        <tbody>${nicRows}</tbody>
+      </table>
+    </div>
+  `;
+}
+
 function openBackups(alias) {
   state.backupActionId += 1;
   state.backupTargetAlias = alias || "";
@@ -4828,7 +5388,18 @@ el("toast")?.addEventListener("click", (event) => {
   if (event.target === el("toast")) closeToast();
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !el("toast")?.classList.contains("hidden")) closeToast();
+  if (event.key !== "Escape") return;
+  if (!el("toast")?.classList.contains("hidden")) {
+    closeToast();
+    return;
+  }
+  if (!el("confirmModal")?.classList.contains("hidden")) {
+    closeConfirmModal(false);
+    return;
+  }
+  if (!el("portLimitModal")?.classList.contains("hidden") && !portLimitState.busy) {
+    closePortLimitModal();
+  }
 });
 document.querySelectorAll("#trafficModal .traffic-tabs .debug-tab").forEach((btn, index) => {
   btn.addEventListener("click", () => setTrafficMode(index === 1 ? "total" : "realtime"));
@@ -4860,10 +5431,124 @@ on("clearSingboxLogBtn", "click", clearSingboxLogView);
 on("singboxLogAlias", "change", refreshSingboxLog);
 on("singboxLogLines", "change", refreshSingboxLog);
 
+on("closePortLimitModalBtn", "click", closePortLimitModal);
+on("closePortLimitModalBtn2", "click", closePortLimitModal);
+on("plInstallBtn", "click", installPortLimitFromModal);
+on("plStartServiceBtn", "click", startPortLimitServiceFromModal);
+on("plRecheckBtn", "click", () => refreshPortLimitState(false));
+on("plRefreshBtn", "click", () => refreshPortLimitState(true));
+on("plUninstallBtn", "click", uninstallPortLimitFromModal);
+on("plPauseToggleBtn", "click", () => {
+  const enabled = Boolean(portLimitState.status?.config?.enabled);
+  runPortLimitAction({ action: enabled ? "pause" : "resume" });
+});
+on("plAutoRefresh", "change", () => {
+  if (portLimitAutoTimer) { window.clearInterval(portLimitAutoTimer); portLimitAutoTimer = 0; }
+  if (el("plAutoRefresh")?.checked) {
+    portLimitAutoTimer = window.setInterval(() => {
+      if (!el("portLimitModal")?.classList.contains("hidden") && portLimitState.status && !portLimitState.busy) {
+        refreshPortLimitState(true).catch(() => {});
+      }
+    }, 3000);
+  }
+});
+document.querySelectorAll("#plTabs .debug-tab").forEach((btn) => {
+  btn.addEventListener("click", () => plSetTab(btn.dataset.plTab || "ports"));
+});
+on("plSetPortBtn", "click", () => {
+  const port = Number(el("plSinglePort")?.value || 0);
+  const rateText = String(el("plSingleRate")?.value || "").trim();
+  if (!port || port < 1 || port > 65535) return plShowFeedback("请输入有效的端口号（1-65535）", true);
+  if (!rateText) return plShowFeedback("请输入限速值（如 50、20Mbps、5MB/s 或 0 表示不限速）", true);
+  runPortLimitAction({ action: "set_port", port, rate_text: rateText });
+});
+on("plClearPortBtn", "click", () => {
+  const port = Number(el("plSinglePort")?.value || 0);
+  if (!port || port < 1 || port > 65535) return plShowFeedback("请输入要恢复默认的端口号", true);
+  runPortLimitAction({ action: "clear_port", port, port_start: port, port_end: port });
+});
+on("plSetRangeBtn", "click", () => {
+  const start = Number(el("plRangeStart")?.value || 0);
+  const end = Number(el("plRangeEnd")?.value || 0);
+  const rateText = String(el("plRangeRate")?.value || "").trim();
+  if (!start || !end || start < 1 || end > 65535) return plShowFeedback("请输入有效的起始和结束端口", true);
+  if (!rateText) return plShowFeedback("请输入批量限速值（0 表示不限速）", true);
+  runPortLimitAction({ action: "set_range", port_start: start, port_end: end, rate_text: rateText });
+});
+on("plClearRangeBtn", "click", () => {
+  const start = Number(el("plRangeStart")?.value || 0);
+  const end = Number(el("plRangeEnd")?.value || 0);
+  if (!start || !end || start < 1 || end > 65535) return plShowFeedback("请输入要清除规则的端口段", true);
+  runPortLimitAction({ action: "clear_port", port_start: start, port_end: end });
+});
+on("plClearAllBtn", "click", async () => {
+  const ok = await showConfirmModal("确定清空全部自定义端口限速规则，使所有端口恢复默认限速策略吗？", {
+    title: "清空自定义规则", okText: "确认清空", okClass: "danger",
+  });
+  if (ok) runPortLimitAction({ action: "clear_all_overrides" });
+});
+on("plPortFilter", "input", () => { if (portLimitState.status) renderPortLimitPortsTable(portLimitState.status); });
+on("plSortByTraffic", "change", () => { if (portLimitState.status) renderPortLimitPortsTable(portLimitState.status); });
+el("plPortRows")?.addEventListener("click", (event) => {
+  const fillBtn = event.target.closest("[data-pl-fill-port]");
+  if (fillBtn) {
+    const port = fillBtn.dataset.plFillPort;
+    if (el("plSinglePort")) el("plSinglePort").value = port;
+    el("plSingleRate")?.focus();
+    return;
+  }
+  const unlimitBtn = event.target.closest("[data-pl-unlimit-port]");
+  if (unlimitBtn) {
+    const port = Number(unlimitBtn.dataset.plUnlimitPort || 0);
+    if (port > 0) runPortLimitAction({ action: "set_port", port, rate_text: "0" });
+    return;
+  }
+  const clearBtn = event.target.closest("[data-pl-clear-port]");
+  if (clearBtn) {
+    const port = Number(clearBtn.dataset.plClearPort || 0);
+    if (port > 0) runPortLimitAction({ action: "clear_port", port, port_start: port, port_end: port });
+  }
+});
+on("plSaveDefaultRateBtn", "click", () => {
+  const rateText = String(el("plDefaultRateInput")?.value || "").trim();
+  if (!rateText) return plShowFeedback("请输入默认限速值", true);
+  runPortLimitAction({ action: "set_default", rate_text: rateText });
+});
+on("plUnitMbpsBtn", "click", () => runPortLimitAction({ action: "set_unit", unit: "Mbps" }));
+on("plUnitMBpsBtn", "click", () => runPortLimitAction({ action: "set_unit", unit: "MB/s" }));
+on("plSaveBoundsBtn", "click", () => {
+  const start = Number(el("plBoundMin")?.value || 0);
+  const end = Number(el("plBoundMax")?.value || 0);
+  if (!start || !end || start < 1 || end > 65535) return plShowFeedback("请输入有效的默认端口范围", true);
+  runPortLimitAction({ action: "set_port_bounds", port_start: start, port_end: end });
+});
+on("plSaveDirectionBtn", "click", () => {
+  const direction = el("plDirectionSelect")?.value || "both";
+  runPortLimitAction({ action: "set_direction", direction });
+});
+on("plSaveModeBtn", "click", () => {
+  const mode = el("plModeSelect")?.value || "range";
+  runPortLimitAction({ action: "set_mode", mode });
+});
+on("plAddWhitelistBtn", "click", () => {
+  const port = Number(el("plWhitelistInput")?.value || 0);
+  if (!port || port < 1 || port > 65535) return plShowFeedback("请输入有效的白名单端口号", true);
+  runPortLimitAction({ action: "add_whitelist", port }).then(() => {
+    if (el("plWhitelistInput")) el("plWhitelistInput").value = "";
+  });
+});
+el("plWhitelistChips")?.addEventListener("click", (event) => {
+  const btn = event.target.closest("[data-pl-rm-wl]");
+  if (!btn) return;
+  const port = Number(btn.dataset.plRmWl || 0);
+  if (port > 0) runPortLimitAction({ action: "remove_whitelist", port });
+});
+on("plRefreshDiagBtn", "click", loadPortLimitDiagnostics);
+
 Object.assign(window, {
   refreshNodeMode, markNodeModeDirty, showNodesForAlias,
   openBackups, deploySingbox, controlSingbox, rebootVps, syncAllJson,
-  openVpsJSON, trafficRank, openAddNode, openAddMultiIPNode,
+  openVpsJSON, trafficRank, openPortLimit, openAddNode, openAddMultiIPNode,
   openModifyOutbound, openDebug, viewSingboxLog,
 });
 

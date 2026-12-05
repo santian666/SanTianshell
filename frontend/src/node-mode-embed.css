@@ -336,6 +336,19 @@
   color: #fcd34d;
   background: rgba(245, 158, 11, 0.16);
 }
+:root[data-shell-theme="dark"] .badge.success {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.2);
+  box-shadow: none;
+}
+:root[data-shell-theme="dark"] .badge.danger {
+  color: #fda4af;
+  background: rgba(244, 63, 94, 0.18);
+}
+:root[data-shell-theme="dark"] .badge.muted {
+  color: #94a3b8;
+  background: rgba(148, 163, 184, 0.14);
+}
 :root[data-shell-theme="dark"] input[type="checkbox"] {
   accent-color: #38bdf8;
 }

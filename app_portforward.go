@@ -84,6 +84,10 @@ func (l *sshForwardLease) Errors() <-chan error {
 	return l.forward.Errors()
 }
 
+func (l *sshForwardLease) IsFatalState() bool {
+	return l != nil && l.forward != nil && l.forward.State() == portforward.StateFailed
+}
+
 func (l *sshForwardLease) releaseConnection() {
 	if l == nil {
 		return

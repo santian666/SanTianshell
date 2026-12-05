@@ -103,6 +103,7 @@ function createHarness(hostCount = 12) {
     renderFastMonitor() {},
     renderWorkspaceLatency() {},
     restoreSessionView() {},
+    selected: () => (state.selected ? { id: state.selected, protocol: "ssh" } : null),
     showTerminal() {},
     state,
     toast() {},
@@ -142,10 +143,16 @@ test("监控槽饱和时仍调度当前主机的进程任务", () => {
     harness.dispatched.some((job) => job.id === harness.state.selected && job.kind === "process"),
     "当前主机的进程任务应优先获得调度机会",
   );
+  const backgroundJobs = harness.dispatched.filter((job) => job.id !== harness.state.selected);
   assert.equal(
-    new Set(harness.dispatched.map((job) => job.id)).size,
+    new Set(backgroundJobs.map((job) => job.id)).size,
+    backgroundJobs.length,
+    "同一轮不应向同一后台主机并发派发多个监控任务",
+  );
+  assert.equal(
+    new Set(harness.dispatched.map((job) => `${job.id}:${job.kind}`)).size,
     harness.dispatched.length,
-    "同一轮不应向同一主机并发派发两个监控任务",
+    "同一轮不应重复派发相同类型的监控任务",
   );
 });
 

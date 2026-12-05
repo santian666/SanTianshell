@@ -268,8 +268,60 @@ func (a *App) hostRecordLocked(id string) (remote.Host, bool) {
 	return host, exists
 }
 
+func (a *App) activeRDPSessionIDForHostLocked(hostID, excludeSessionID string) string {
+	for sessionID, mappedHostID := range a.rdpSessionHosts {
+		if mappedHostID != hostID || sessionID == excludeSessionID {
+			continue
+		}
+		if _, closing := a.rdpSessionClosing[sessionID]; closing {
+			continue
+		}
+		session := a.rdpSessions[sessionID]
+		if session == nil {
+			continue
+		}
+		if done := session.Done(); done != nil {
+			select {
+			case <-done:
+				continue
+			default:
+			}
+		}
+		return sessionID
+	}
+	return ""
+}
+
+func rdpLaunchRevision(host remote.Host) string {
+	port := host.Port
+	if port == 0 {
+		port = 3389
+	}
+	return strings.Join([]string{
+		strings.ToLower(strings.TrimSpace(host.Protocol)),
+		strings.TrimSpace(host.Address),
+		strconv.Itoa(port),
+		host.Username,
+		host.Password,
+		host.CredentialID,
+		strings.TrimSpace(host.RDPJumpHostID),
+		strconv.FormatBool(host.ProxyEnabled),
+		strings.TrimSpace(host.ProxyHost),
+		strconv.Itoa(host.ProxyPort),
+		host.ProxyUsername,
+		host.ProxyPassword,
+		strings.TrimSpace(host.RDPGatewayAddress),
+		host.RDPGatewayUsername,
+		strconv.Itoa(host.RDPGatewayUsage),
+	}, "\x00")
+}
+
 // validateAndRegisterRDPSessionLocked 必须在 a.mu 写锁内调用，使启动后的复核与登记不可被删除操作打断。
 func (a *App) validateAndRegisterRDPSessionLocked(hostID, jumpHostID string, session *rdp.Session) error {
+	return a.validateAndRegisterRDPSessionWithRevisionLocked(hostID, jumpHostID, "", session)
+}
+
+func (a *App) validateAndRegisterRDPSessionWithRevisionLocked(hostID, jumpHostID, expectedRevision string, session *rdp.Session) error {
 	if a.shuttingDown.Load() {
 		return errors.New("软件正在退出")
 	}
@@ -287,6 +339,9 @@ func (a *App) validateAndRegisterRDPSessionLocked(hostID, jumpHostID string, ses
 	if strings.TrimSpace(host.RDPJumpHostID) != jumpHostID {
 		return errors.New("RDP 主机的 SSH 跳板配置已在启动期间变化")
 	}
+	if expectedRevision != "" && rdpLaunchRevision(host) != expectedRevision {
+		return errors.New("RDP 主机的连接配置已在启动期间变化")
+	}
 	if jumpHostID != "" {
 		jumpHost, jumpExists := a.hostRecordLocked(jumpHostID)
 		if !jumpExists || jumpHost.Deleted || !isSSHHostProtocol(jumpHost.Protocol) {
@@ -298,6 +353,9 @@ func (a *App) validateAndRegisterRDPSessionLocked(hostID, jumpHostID string, ses
 	}
 	if current := a.rdpSessions[session.ID]; current != nil && current != session {
 		return errors.New("RDP 会话 ID 冲突")
+	}
+	if existingID := a.activeRDPSessionIDForHostLocked(hostID, session.ID); existingID != "" {
+		return errors.New("该主机已有正在运行的远程桌面会话，请先关闭或使用“重新连接”")
 	}
 	if a.rdpSessionHosts == nil {
 		a.rdpSessionHosts = make(map[string]string)
@@ -327,6 +385,36 @@ func (a *App) OpenRDP(id string) (string, error) {
 	if err := validateRDPHostForOpen(h); err != nil {
 		return "", err
 	}
+	expectedRevision := ""
+	a.mu.Lock()
+	if rawHost, exists := a.hostRecordLocked(id); exists {
+		expectedRevision = rdpLaunchRevision(rawHost)
+	}
+	if a.rdpOpeningHosts == nil {
+		a.rdpOpeningHosts = make(map[string]struct{})
+	}
+	if _, opening := a.rdpOpeningHosts[id]; opening {
+		a.mu.Unlock()
+		return "", errors.New("该主机正在启动远程桌面，请勿重复点击")
+	}
+	if existingID := a.activeRDPSessionIDForHostLocked(id, ""); existingID != "" {
+		existingPID := 0
+		if s := a.rdpSessions[existingID]; s != nil {
+			existingPID = s.PID
+		}
+		a.mu.Unlock()
+		if existingPID > 0 {
+			_ = focusProcessWindow(existingPID)
+		}
+		return "", errors.New("该主机已有正在运行的远程桌面会话，请先关闭或使用“重新连接”")
+	}
+	a.rdpOpeningHosts[id] = struct{}{}
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		delete(a.rdpOpeningHosts, id)
+		a.mu.Unlock()
+	}()
 	port := h.Port
 	if port == 0 {
 		port = 3389
@@ -348,7 +436,13 @@ func (a *App) OpenRDP(id string) (string, error) {
 			return "", err
 		}
 		if source, ok := tunnelResource.(interface{ Errors() <-chan error }); ok {
-			forwardErrors = source.Errors()
+			isFatal := func() bool {
+				if checker, ok := tunnelResource.(interface{ IsFatalState() bool }); ok {
+					return checker.IsFatalState()
+				}
+				return false
+			}
+			forwardErrors = filterRDPJumpForwardErrors(time.Now(), source.Errors(), isFatal)
 		}
 	} else if h.ProxyEnabled {
 		var localPort int
@@ -394,7 +488,7 @@ func (a *App) OpenRDP(id string) (string, error) {
 		return "", err
 	}
 	a.mu.Lock()
-	registerErr := a.validateAndRegisterRDPSessionLocked(id, jumpHostID, session)
+	registerErr := a.validateAndRegisterRDPSessionWithRevisionLocked(id, jumpHostID, expectedRevision, session)
 	a.mu.Unlock()
 	if registerErr != nil {
 		launchErr := fmt.Errorf("RDP 会话启动后目标失效: %w", registerErr)
@@ -540,5 +634,86 @@ func (a *App) CloseRDP(sessionID string) error {
 		}
 		return err
 	}
+	// 等待旧 mstsc 进程和本地转发隧道彻底退出，避免立即重连时服务端判定“已有其他设备连接”。
+	if done := session.Done(); done != nil {
+		timer := time.NewTimer(3 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+		}
+	}
 	return nil
+}
+
+// CloseHostRDP 关闭指定主机的所有活跃 RDP 会话并等待进程和隧道释放，用于安全重连兜底。
+func (a *App) CloseHostRDP(hostID string) error {
+	if err := a.requireUnlocked(); err != nil {
+		return err
+	}
+	hostID = strings.TrimSpace(hostID)
+	if hostID == "" {
+		return nil
+	}
+	a.mu.Lock()
+	var sessionIDs []string
+	for sessionID, mappedHostID := range a.rdpSessionHosts {
+		if mappedHostID == hostID && a.rdpSessions[sessionID] != nil {
+			sessionIDs = append(sessionIDs, sessionID)
+		}
+	}
+	a.mu.Unlock()
+	var errs []error
+	for _, sessionID := range sessionIDs {
+		if err := a.CloseRDP(sessionID); err != nil && !strings.Contains(err.Error(), "不存在") && !strings.Contains(err.Error(), "已经退出") {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// FocusHostRDP 将指定主机正在运行的 mstsc 窗口恢复并切换到前台。
+func (a *App) FocusHostRDP(hostID string) bool {
+	if a.requireUnlocked() != nil {
+		return false
+	}
+	hostID = strings.TrimSpace(hostID)
+	if hostID == "" {
+		return false
+	}
+	a.mu.Lock()
+	sessionID := a.activeRDPSessionIDForHostLocked(hostID, "")
+	var pid int
+	if sessionID != "" && a.rdpSessions[sessionID] != nil {
+		pid = a.rdpSessions[sessionID].PID
+	}
+	a.mu.Unlock()
+	return focusProcessWindow(pid)
+}
+
+func filterRDPJumpForwardErrors(startedAt time.Time, source <-chan error, isFatal func() bool) <-chan error {
+	if source == nil {
+		return nil
+	}
+	out := make(chan error, 4)
+	go func() {
+		defer close(out)
+		consecutive := 0
+		for err := range source {
+			if err == nil {
+				continue
+			}
+			fatal := isFatal != nil && isFatal()
+			// 初始 8 秒握手期内或隧道自身陷入失败态时立即上报；稳定运行后容忍 mstsc 自动重连时的偶发单次跳板拨号抖动。
+			if fatal || time.Since(startedAt) < 8*time.Second {
+				out <- err
+				continue
+			}
+			consecutive++
+			if consecutive >= 3 {
+				out <- err
+			}
+		}
+	}()
+	return out
 }

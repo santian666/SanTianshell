@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -443,19 +444,32 @@ func Latency(h Host) (int64, error) {
 }
 
 type TCPForward struct {
-	listener net.Listener
-	done     chan struct{}
-	errors   chan error
-	ctx      context.Context
-	cancel   context.CancelFunc
-	mu       sync.Mutex
-	conns    map[net.Conn]struct{}
-	workers  sync.WaitGroup
-	close    sync.Once
-	closed   bool
+	listener                net.Listener
+	done                    chan struct{}
+	errors                  chan error
+	ctx                     context.Context
+	cancel                  context.CancelFunc
+	mu                      sync.Mutex
+	conns                   map[net.Conn]struct{}
+	workers                 sync.WaitGroup
+	close                   sync.Once
+	closed                  bool
+	hasEstablished          atomic.Bool
+	consecutiveDialFailures atomic.Int32
 }
 
-const tcpForwardErrorBuffer = 4
+const (
+	tcpForwardErrorBuffer          = 4
+	tcpForwardCopyBufferSize       = 128 * 1024
+	tcpForwardMaxTransientDialFail = 3
+)
+
+var tcpForwardBufferPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, tcpForwardCopyBufferSize)
+		return &buf
+	},
+}
 
 func StartSOCKS5Forward(h Host, target string) (*TCPForward, int, error) {
 	if !h.ProxyEnabled || strings.TrimSpace(h.ProxyHost) == "" {
@@ -484,11 +498,13 @@ func (f *TCPForward) serve(h Host, target string) {
 		close(f.errors)
 		close(f.done)
 	}()
+	keepAlivePeriod := rdpKeepAlivePeriod(h.KeepAlive)
 	for {
 		local, err := f.listener.Accept()
 		if err != nil {
 			return
 		}
+		configureTCPConnectionWithKeepAlive(local, keepAlivePeriod)
 		if !f.track(local) {
 			_ = local.Close()
 			return
@@ -499,10 +515,16 @@ func (f *TCPForward) serve(h Host, target string) {
 			defer f.untrack(local)
 			proxy, err := dialSOCKS5Context(f.ctx, h, target, time.Duration(max(h.Timeout, 12))*time.Second)
 			if err != nil {
-				f.reportError(fmt.Errorf("RDP SOCKS5 转发连接失败: %w", err))
+				failures := f.consecutiveDialFailures.Add(1)
+				if !f.hasEstablished.Load() || failures >= tcpForwardMaxTransientDialFail {
+					f.reportError(fmt.Errorf("RDP SOCKS5 转发连接失败: %w", err))
+				}
 				_ = local.Close()
 				return
 			}
+			f.hasEstablished.Store(true)
+			f.consecutiveDialFailures.Store(0)
+			configureTCPConnectionWithKeepAlive(proxy, keepAlivePeriod)
 			if !f.track(proxy) {
 				_ = proxy.Close()
 				return
@@ -510,10 +532,11 @@ func (f *TCPForward) serve(h Host, target string) {
 			defer local.Close()
 			defer proxy.Close()
 			defer f.untrack(proxy)
+			var pairClosing atomic.Bool
 			var wg sync.WaitGroup
 			wg.Add(2)
-			go f.copy(&wg, proxy, local, "客户端到 SOCKS5 代理")
-			go f.copy(&wg, local, proxy, "SOCKS5 代理到客户端")
+			go f.copyStream(&wg, proxy, local, &pairClosing, "客户端到 SOCKS5 代理")
+			go f.copyStream(&wg, local, proxy, &pairClosing, "SOCKS5 代理到客户端")
 			wg.Wait()
 		}(local)
 	}
@@ -528,10 +551,70 @@ func (f *TCPForward) Errors() <-chan error {
 }
 
 func (f *TCPForward) copy(wg *sync.WaitGroup, destination io.Writer, source io.Reader, direction string) {
+	f.copyStream(wg, destination, source, nil, direction)
+}
+
+func (f *TCPForward) copyStream(wg *sync.WaitGroup, destination io.Writer, source io.Reader, pairClosing *atomic.Bool, direction string) {
 	defer wg.Done()
-	if _, err := io.Copy(destination, source); err != nil {
-		f.reportError(fmt.Errorf("RDP 本地转发%s失败: %w", direction, err))
+	bufPtr := tcpForwardBufferPool.Get().(*[]byte)
+	defer tcpForwardBufferPool.Put(bufPtr)
+	_, err := io.CopyBuffer(destination, source, *bufPtr)
+	alreadyClosing := false
+	if pairClosing != nil {
+		alreadyClosing = pairClosing.Swap(true)
 	}
+	if closer, ok := destination.(interface{ CloseWrite() error }); ok {
+		_ = closer.CloseWrite()
+	}
+	if closer, ok := source.(interface{ CloseRead() error }); ok {
+		_ = closer.CloseRead()
+	}
+	if err == nil && pairClosing != nil && !alreadyClosing {
+		// 若 SOCKS5 代理不主动透传半关闭 FIN，为反向流设置收尾读超时，防止协程与连接长期泄漏。
+		if deadliner, ok := destination.(interface{ SetReadDeadline(time.Time) error }); ok {
+			_ = deadliner.SetReadDeadline(time.Now().Add(5 * time.Second))
+		}
+	}
+	if err != nil {
+		// 对端异常断开时，及时唤醒反方向阻塞的读操作，避免半开连接长期挂起。
+		if closer, ok := destination.(io.Closer); ok && pairClosing != nil {
+			_ = closer.Close()
+		}
+		if closer, ok := source.(io.Closer); ok && pairClosing != nil {
+			_ = closer.Close()
+		}
+		if !alreadyClosing && !isBenignForwardIOError(err) {
+			f.reportError(fmt.Errorf("RDP 本地转发%s失败: %w", direction, err))
+		}
+	}
+}
+
+func isBenignForwardIOError(err error) bool {
+	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) || errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "use of closed network connection") ||
+		strings.Contains(lower, "forcibly closed") ||
+		strings.Contains(lower, "connection reset by peer") ||
+		strings.Contains(lower, "aborted by the software") ||
+		strings.Contains(lower, "broken pipe")
+}
+
+func rdpKeepAlivePeriod(seconds int) time.Duration {
+	if seconds <= 0 {
+		return 30 * time.Second
+	}
+	if seconds < 5 {
+		return 5 * time.Second
+	}
+	if seconds > 120 {
+		return 120 * time.Second
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 func (f *TCPForward) reportError(err error) {
@@ -1996,13 +2079,20 @@ func dialSOCKS5Context(ctx context.Context, h Host, target string, timeout time.
 }
 
 func configureTCPConnection(conn net.Conn) {
+	configureTCPConnectionWithKeepAlive(conn, 30*time.Second)
+}
+
+func configureTCPConnectionWithKeepAlive(conn net.Conn, keepAlivePeriod time.Duration) {
 	tcp, ok := conn.(*net.TCPConn)
 	if !ok {
 		return
 	}
+	if keepAlivePeriod <= 0 {
+		keepAlivePeriod = 30 * time.Second
+	}
 	_ = tcp.SetNoDelay(true)
 	_ = tcp.SetKeepAlive(true)
-	_ = tcp.SetKeepAlivePeriod(30 * time.Second)
+	_ = tcp.SetKeepAlivePeriod(keepAlivePeriod)
 }
 
 func socks5ReplyMessage(code byte) string {

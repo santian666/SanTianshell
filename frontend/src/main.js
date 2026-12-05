@@ -163,7 +163,7 @@ app.innerHTML = `
 <div id="editorModal" class="modal hidden"><div class="dialog editor"><div class="editor-head"><h3 id="editorTitle">远程编辑</h3><span id="editorState">已同步</span></div><textarea id="editor"></textarea><div class="actions"><button id="downloadEdit" type="button">下载</button><button type="button" class="cancelEdit">关闭</button><button id="saveEdit" class="primary" type="button">保存并同步</button></div></div></div>
 <div id="aiModal" class="modal hidden"><form id="aiConfigForm" class="dialog ai-config"><h3 id="aiConfigTitle">新增 AI 供应商</h3><input type="hidden" id="providerId"><label>供应商名称<input id="providerName" placeholder="填写实际供应商名称"></label><label>兼容 OpenAI 的 API 地址<input id="endpoint" placeholder="https://example.com/v1"></label><label>API Key<input id="apiKey" type="password"></label><div class="ai-config-model"><div class="ai-config-model-head"><span>模型</span><button id="fetchProviderModels" type="button">获取 API 模型</button></div><select id="providerModelSelect" aria-label="选择已缓存模型"><option value="">暂无缓存模型</option></select><small id="modelCacheHint">获取后将随供应商配置自动缓存</small></div><label>权限<select id="mode"><option value="suggest">建议</option><option value="review">审核</option><option value="managed">托管</option></select></label><div class="actions"><button id="deleteProvider" class="hidden" type="button">删除</button><button type="button" class="cancelAI">取消</button><button class="primary">保存</button></div></form></div>
 <section id="aboutPage" class="about-page hidden"><div class="about-page-head"><div><h2>关于 SanTianShell</h2><span>Windows 桌面远程管理工具</span></div><button id="closeAbout">返回主机页面</button></div><div class="about-grid"><article><h3>软件信息</h3><dl><dt>软件版本</dt><dd id="aboutVersion">—</dd><dt>技术架构</dt><dd id="aboutFramework">—</dd><dt>运行平台</dt><dd id="aboutPlatform">—</dd><dt>Go 版本</dt><dd id="aboutGo">—</dd><dt>数据目录</dt><dd id="aboutDataDir">—</dd></dl></article><article><h3>日志与诊断</h3><p>如果遇到问题，您可以导出日志文件发送给开发者以帮助排查问题。</p><dl><dt>日志目录</dt><dd id="aboutLogDir">—</dd></dl><div class="about-actions"><button id="openLogs" class="primary">打开日志目录</button><button id="exportLogs">导出日志文件</button></div></article><article><h3>主要功能</h3><p>SSH、RDP、SFTP、远程编辑、系统监控、节点模式和 AI 辅助。</p><p><b>节点模式：</b>统一管理 VPS，支持 Sing-box 部署与状态维护、节点生成、代理检测、中转加速、流量查看及配置备份还原。</p><p>主机密码与 AI Key 使用当前 Windows 用户的 DPAPI 加密后保存在本机。</p></article></div></section>
-<section id="settingsPage" class="settings-page hidden"><div class="settings-head"><div><h2>全局设置</h2><span>下载、启动、AI 与安全</span></div><button id="closeSettings" class="primary">进入工作台</button></div><form id="globalSettingsForm" class="settings-grid"><article><h3>下载与启动</h3><label>下载保存路径<div class="directory-setting"><input id="downloadDirectory" readonly><button id="selectDownloadDirectory" type="button">选择文件夹</button></div></label><label class="setting-check"><input id="autoStartSetting" type="checkbox">开机自动启动 SanTianShell</label></article><article class="ai-settings"><div class="setting-card-head"><h3>AI 配置</h3><button id="manageAI" class="primary" type="button">新增供应商</button></div><div id="settingsAIProviders" class="settings-ai-providers"></div></article><article class="security-settings"><div class="security-heading"><h3>软件密保</h3><span id="securityStatus" class="security-status">未设置</span></div><p>用于启动解锁和导出验证。密保不保存明文，请妥善保管。</p><div class="security-options"><label class="setting-check"><input id="lockStartupSetting" type="checkbox">启动时要求解锁</label><label class="setting-check"><input id="protectExportSetting" type="checkbox">导出主机时再次验证</label></div><div id="securityPasswordFields" class="security-password-grid hidden"><label id="currentSecurityField">当前密保<div class="password-input"><input id="currentSecurityPassword" type="password" autocomplete="current-password"><button class="password-toggle" data-password-target="currentSecurityPassword" type="button" aria-pressed="false">显示</button></div></label><label id="newSecurityField">新密保<div class="password-input"><input id="newSecurityPassword" type="password" autocomplete="new-password" placeholder="8～128 个字符"><button class="password-toggle" data-password-target="newSecurityPassword" type="button" aria-pressed="false">显示</button></div></label><label id="confirmSecurityField">确认新密保<div class="password-input"><input id="confirmSecurityPassword" type="password" autocomplete="new-password"><button class="password-toggle" data-password-target="confirmSecurityPassword" type="button" aria-pressed="false">显示</button></div></label></div><small id="securityHint" class="security-hint">启用任一保护选项后设置密保。</small><div id="securityMessage" class="security-inline-message" role="status" aria-live="polite"></div></article><article class="ai-preset-settings"><h3>AI 附加偏好</h3><label><textarea id="aiPresetPrompt" spellcheck="false" placeholder="例如：回复更简洁，优先使用系统软件源"></textarea></label><small>这里只填写附加偏好，内置 AI 运维框架与安全规则始终生效；留空表示不添加偏好。</small></article><article class="update-settings"><div class="setting-card-head"><h3>软件更新</h3><span id="settingsAppVersion" class="security-status">v0.1.41</span></div><p>从 GitHub Releases 检查并下载最新纯净版本进行原地更新，不会影响本地主机、密钥和配置数据。</p><div class="update-actions-row"><button id="checkAppUpdateBtn" class="primary" type="button">检查更新</button><span id="appUpdateCheckHint" class="update-check-hint">点击检查是否有可用更新</span></div></article><footer><button class="primary">保存设置</button></footer></form></section>
+<section id="settingsPage" class="settings-page hidden"><div class="settings-head"><div><h2>全局设置</h2><span>下载、启动、AI 与安全</span></div><button id="closeSettings" class="primary">进入工作台</button></div><form id="globalSettingsForm" class="settings-grid"><article><h3>下载与启动</h3><label>下载保存路径<div class="directory-setting"><input id="downloadDirectory" readonly><button id="selectDownloadDirectory" type="button">选择文件夹</button></div></label><label class="setting-check"><input id="autoStartSetting" type="checkbox">开机自动启动 SanTianShell</label></article><article class="ai-settings"><div class="setting-card-head"><h3>AI 配置</h3><button id="manageAI" class="primary" type="button">新增供应商</button></div><div id="settingsAIProviders" class="settings-ai-providers"></div></article><article class="security-settings"><div class="security-heading"><h3>软件密保</h3><span id="securityStatus" class="security-status">未设置</span></div><p>用于启动解锁和导出验证。密保不保存明文，请妥善保管。</p><div class="security-options"><label class="setting-check"><input id="lockStartupSetting" type="checkbox">启动时要求解锁</label><label class="setting-check"><input id="protectExportSetting" type="checkbox">导出主机时再次验证</label></div><div id="securityPasswordFields" class="security-password-grid hidden"><label id="currentSecurityField">当前密保<div class="password-input"><input id="currentSecurityPassword" type="password" autocomplete="current-password"><button class="password-toggle" data-password-target="currentSecurityPassword" type="button" aria-pressed="false">显示</button></div></label><label id="newSecurityField">新密保<div class="password-input"><input id="newSecurityPassword" type="password" autocomplete="new-password" placeholder="8～128 个字符"><button class="password-toggle" data-password-target="newSecurityPassword" type="button" aria-pressed="false">显示</button></div></label><label id="confirmSecurityField">确认新密保<div class="password-input"><input id="confirmSecurityPassword" type="password" autocomplete="new-password"><button class="password-toggle" data-password-target="confirmSecurityPassword" type="button" aria-pressed="false">显示</button></div></label></div><small id="securityHint" class="security-hint">启用任一保护选项后设置密保。</small><div id="securityMessage" class="security-inline-message" role="status" aria-live="polite"></div></article><article class="ai-preset-settings"><h3>AI 附加偏好</h3><label><textarea id="aiPresetPrompt" spellcheck="false" placeholder="例如：回复更简洁，优先使用系统软件源"></textarea></label><small>这里只填写附加偏好，内置 AI 运维框架与安全规则始终生效；留空表示不添加偏好。</small></article><article class="update-settings"><div class="setting-card-head"><h3>软件更新</h3><span id="settingsAppVersion" class="security-status">v0.1.45</span></div><p>从 GitHub Releases 检查并下载最新纯净版本进行原地更新，不会影响本地主机、密钥和配置数据。</p><div class="update-actions-row"><button id="checkAppUpdateBtn" class="primary" type="button">检查更新</button><span id="appUpdateCheckHint" class="update-check-hint">点击检查是否有可用更新</span></div></article><footer><button class="primary">保存设置</button></footer></form></section>
 <div id="unlockModal" class="modal hidden"><form id="unlockForm" class="dialog unlock-dialog"><h3>SanTianShell 已锁定</h3><p>请输入软件密保后继续。</p><label for="unlockPassword">软件密保</label><div class="password-input"><input id="unlockPassword" type="password" autocomplete="current-password" required><button class="password-toggle" data-password-target="unlockPassword" type="button" aria-pressed="false">显示</button></div><div id="unlockError" class="unlock-error" role="alert" aria-live="assertive"></div><div class="actions"><button id="unlockSubmit" class="primary">解锁</button></div></form></div>
 <div id="quickCommandModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="quickCommandTitle"><form id="quickCommandForm" class="dialog quick-command-dialog"><h3 id="quickCommandTitle">添加快捷命令</h3><input id="quickCommandId" type="hidden"><input id="quickCommandType" type="hidden" value="single"><label>名称<input id="quickCommandName" maxlength="64" required placeholder="输入快捷命令名称"></label><label id="singleCommandField">命令<textarea id="quickCommandValue" maxlength="65536" spellcheck="false" placeholder="输入要执行的命令"></textarea></label><div id="queueCommandField" class="queue-command-field hidden"><div><b>队列步骤</b><button id="addQueueStep" type="button">＋ 添加步骤</button></div><div id="queueSteps"></div><div class="queue-run-options"><label>单步超时（秒）<input id="queueTimeout" type="number" min="1" max="3600" value="300"></label><label>失败重试<select id="queueRetries"><option value="0">不重试</option><option value="1">1 次</option><option value="2">2 次</option><option value="3">3 次</option></select></label></div><small>按 Enter 新增下一步；每台主机完成当前步骤后再进入下一步，仅明确的非零退出码会按设置重试。</small></div><div class="actions"><button id="deleteQuickCommand" class="danger hidden" type="button">删除</button><button id="cancelQuickCommand" type="button">取消</button><button id="saveQuickCommand" class="primary">保存</button></div></form></div>
 <div id="fileContextMenu" class="file-context-menu hidden"><button data-action="open">打开</button><button data-action="edit">编辑</button><button data-action="download">下载</button><hr><button data-action="newFile">新建文件</button><button data-action="newDir">新建文件夹</button><button data-action="upload">上传</button><hr><button data-action="rename">重命名</button><button data-action="chmod">修改权限</button><button data-action="copyPath">复制路径</button><button data-action="refresh">刷新</button><hr><button data-action="delete" class="danger">删除</button></div>
@@ -1405,6 +1405,13 @@ function renderRDPDeck(id) {
   const audioPlay = audioPlaybackModes[host.rdpAudioPlayback || 0] || "本地播放";
   const audioCap = host.rdpAudioCapture ? "麦克风重定向" : "已禁用";
   const printers = host.rdpRedirectPrinters ? "已开启" : "已禁用";
+  const canTurboOptimize = !host.temporary && (
+    Boolean(host.rdpMapDrives) ||
+    (host.rdpAudioPlayback ?? 0) === 0 ||
+    !host.rdpSmartSizing ||
+    Boolean(host.rdpRedirectPrinters) ||
+    Boolean(host.rdpAudioCapture)
+  );
 
   state.rdpLogs = state.rdpLogs || {};
   const logs = state.rdpLogs[id] || [];
@@ -1432,8 +1439,10 @@ function renderRDPDeck(id) {
         </div>
       </div>
       <div class="rdp-hero-actions">
-        <button type="button" id="rdpLaunchBtn" class="primary">${statusState === "running" ? "重新连接" : "启动远程桌面"}</button>
+        <button type="button" id="rdpLaunchBtn" class="primary" ${statusState === "launching" || session?.closing ? "disabled" : ""}>${statusState === "running" ? "重新连接" : statusState === "launching" ? "启动中…" : "启动远程桌面"}</button>
+        <button type="button" id="rdpFocusBtn" class="${statusState === "running" ? "" : "hidden"}" title="将后台运行的远程桌面窗口切回屏幕最前">切回窗口</button>
         <button type="button" id="rdpTerminateBtn" class="danger-btn ${statusState === "running" ? "" : "hidden"}">终止 RDP</button>
+        ${canTurboOptimize ? '<button type="button" id="rdpTurboOptBtn" title="一键关闭磁盘映射/音频回传/打印机并开启智能缩放，大幅降低跨网卡顿与设备弹窗">⚡ 极速流畅优化</button>' : ""}
         <button type="button" id="rdpTestLatencyBtn">连通性检测</button>
         <button type="button" id="rdpEditHostBtn">编辑配置</button>
         <button type="button" id="rdpCopyInfoBtn">复制信息</button>
@@ -1490,11 +1499,21 @@ function renderRDPDeck(id) {
   `;
 
   $("#rdpLaunchBtn").onclick = async () => {
+    const curSession = state.sessions[id];
+    if (curSession?.connecting || curSession?.closing) return;
     $("#rdpLaunchBtn").disabled = true;
-    appendRDPLog(id, "用户手动触发启动远程桌面…");
-    renderRDPDeck(id);
     try {
-      await connectHostById(id);
+      if (statusState === "running" || curSession?.connected || curSession?.rdpSessionId) {
+        if (state.selected !== id) selectHost(id);
+        appendRDPLog(id, "用户触发重新连接，先安全关闭旧远程桌面会话…");
+        renderRDPDeck(id);
+        await reconnectCurrent();
+      } else {
+        appendRDPLog(id, "用户手动触发启动远程桌面…");
+        renderRDPDeck(id);
+        const result = await connectHostById(id);
+        if (result?.status === "failed") toast(result.error || "RDP 连接失败", true);
+      }
     } catch (e) {
       toast(String(e), true);
     } finally {
@@ -1550,6 +1569,55 @@ function renderRDPDeck(id) {
   $("#rdpEditHostBtn").onclick = () => {
     openHost(host);
   };
+
+  if ($("#rdpFocusBtn")) {
+    $("#rdpFocusBtn").onclick = async () => {
+      const ok = await api().FocusHostRDP?.(id);
+      if (!ok) toast("未找到运行中的 mstsc 窗口，请点击“重新连接”", true);
+    };
+  }
+
+  if ($("#rdpTurboOptBtn")) {
+    $("#rdpTurboOptBtn").onclick = async () => {
+      const wasRunning = statusState === "running";
+      if (wasRunning) {
+        const ok = await uiConfirm("应用极速流畅优化（关闭本地磁盘映射、禁用远程音频与打印机回传、开启智能缩放）后将自动重连当前远程桌面以立即生效，是否继续？", "一键极速流畅优化");
+        if (!ok) return;
+      }
+      const btn = $("#rdpTurboOptBtn");
+      btn.disabled = true;
+      try {
+        if (wasRunning && session?.rdpSessionId) {
+          await api().CloseRDP(session.rdpSessionId).catch(() => {});
+          session.connected = false;
+          session.rdpSessionId = "";
+        }
+        const nextSettings = await api().SaveHost({
+          ...host,
+          rdpMapDrives: false,
+          rdpDriveIds: [],
+          rdpAudioPlayback: 2,
+          rdpAudioCapture: false,
+          rdpRedirectPrinters: false,
+          rdpSmartSizing: true,
+        });
+        replaceSettings(nextSettings);
+        appendRDPLog(id, "已开启极速流畅配置：禁用磁盘映射/远程音频/打印机，启用智能缩放与动态分辨率");
+        renderHosts();
+        renderRDPDeck(id);
+        if (wasRunning) {
+          toast("极速流畅配置已保存，正在重新启动远程桌面…");
+          await connectHostById(id);
+        } else {
+          toast("已开启极速流畅优化，现在点击“启动远程桌面”即可体验");
+        }
+      } catch (e) {
+        toast(`保存优化配置失败：${String(e)}`, true);
+      } finally {
+        renderRDPDeck(id);
+      }
+    };
+  }
 
   $("#rdpCopyInfoBtn").onclick = () => {
     const info = `主机: ${host.name || "RDP"}\n地址: ${host.address}:${host.port || 3389}\n协议: RDP\n用户: ${host.username || "administrator"}\n方式: ${routeType}`;
@@ -3435,7 +3503,7 @@ function vpsRefreshFailed(result) {
   return !result || result.status === "ssh_failed" || result.status === "error" || /失败/.test(result.message || "");
 }
 function vpsActionButtons() {
-  return `<button class="refreshVpsStatus" type="button">刷新状态</button><button class="primary" data-vps-action="openAddNode">新增节点</button><button class="success" data-vps-action="openAddMultiIPNode">新增多IP节点</button><button data-vps-action="deploySingbox">部署</button><button class="primary" data-vps-action="restartSingbox">重启</button><button class="danger-soft" data-vps-action="rebootVps">重启VPS</button><button class="warning" data-vps-action="syncAllJson">同步配置</button><button data-vps-action="openVpsJSON">编辑JSON</button><button data-vps-action="openDebug">调试</button><button data-vps-action="viewSingboxLog">日志</button><button data-vps-action="openModifyOutbound">修改落地</button><button class="success" data-vps-action="trafficRank">流量</button><button data-vps-action="openBackups">备份还原</button>`;
+  return `<button class="refreshVpsStatus" type="button">刷新状态</button><button class="primary" data-vps-action="openAddNode">新增节点</button><button class="success" data-vps-action="openAddMultiIPNode">新增多IP节点</button><button data-vps-action="deploySingbox">部署</button><button class="primary" data-vps-action="restartSingbox">重启</button><button class="danger-soft" data-vps-action="rebootVps">重启VPS</button><button class="warning" data-vps-action="syncAllJson">同步配置</button><button data-vps-action="openVpsJSON">编辑JSON</button><button data-vps-action="openDebug">调试</button><button data-vps-action="viewSingboxLog">日志</button><button data-vps-action="openModifyOutbound">修改落地</button><button class="success" data-vps-action="trafficRank">流量</button><button class="warning" data-vps-action="openPortLimit">端口限速</button><button data-vps-action="openBackups">备份还原</button>`;
 }
 function hostVPSConfig(host, alias, existing = {}, originalAlias = "") {
   const credential = (state.settings.credentials || []).find((item) => item.id === host.credentialId);
@@ -5558,7 +5626,7 @@ function mergeHostFormLayout() {
   );
   $("#proxyHost").value = "127.0.0.1";
   $("#proxyPort").value = 20808;
-  $("#protocol").closest("label").insertAdjacentHTML("afterend", '<div id="rdpOptionsField" class="rdp-options-field hidden"><div class="rdp-options-head"><span>RDP 显示与本地资源</span><small>密码通过 Windows 凭据临时传递，会话退出后清理</small></div><div class="rdp-options-grid"><label><span>显示模式</span><select id="rdpDisplayMode"><option value="window">窗口</option><option value="fullscreen">全屏</option></select></label><label><span>分辨率</span><select id="rdpResolution"><option value="1280x1024">1280 × 1024</option><option value="1366x768">1366 × 768</option><option value="1600x900">1600 × 900</option><option value="1920x1080">1920 × 1080</option><option value="2560x1440">2560 × 1440</option></select></label><label class="rdp-check"><input id="rdpSmartSizing" type="checkbox">智能缩放</label><label class="rdp-check"><input id="rdpUseMultimon" type="checkbox">多显示器</label><label class="rdp-check"><input id="rdpRedirectClipboard" type="checkbox" checked>剪贴板</label><label class="rdp-check"><input id="rdpRedirectPrinters" type="checkbox">打印机</label><label><span>音频播放</span><select id="rdpAudioPlayback"><option value="0">在本机播放</option><option value="1">在远端播放</option><option value="2">禁用</option></select></label><label class="rdp-check"><input id="rdpAudioCapture" type="checkbox">录制本机音频</label><label class="rdp-check"><input id="rdpMapDrives" type="checkbox" checked>映射本地磁盘</label><label><span>指定磁盘（可选）</span><input id="rdpDriveIds" placeholder="例如 C,D；留空映射全部"></label></div><details class="rdp-gateway"><summary>RD Gateway</summary><div><label><span>使用方式</span><select id="rdpGatewayUsage"><option value="0">不使用</option><option value="1">始终使用</option><option value="2">直连失败后使用</option><option value="3">系统默认</option><option value="4">检测本地地址</option></select></label><label><span>网关地址</span><input id="rdpGatewayAddress" placeholder="gateway.example.com:443"></label><label><span>网关用户名</span><input id="rdpGatewayUsername" placeholder="DOMAIN\\user"></label></div><small>网关密码由 mstsc 安全提示临时输入，不写入主机配置。</small></details></div>');
+  $("#protocol").closest("label").insertAdjacentHTML("afterend", '<div id="rdpOptionsField" class="rdp-options-field hidden"><div class="rdp-options-head"><span>RDP 显示与本地资源</span><small>密码通过 Windows 凭据临时传递，会话退出后清理</small></div><div class="rdp-options-grid"><label><span>显示模式</span><select id="rdpDisplayMode"><option value="window">窗口</option><option value="fullscreen">全屏</option></select></label><label><span>分辨率</span><select id="rdpResolution"><option value="1280x1024">1280 × 1024</option><option value="1366x768">1366 × 768</option><option value="1600x900">1600 × 900</option><option value="1920x1080">1920 × 1080</option><option value="2560x1440">2560 × 1440</option></select></label><label class="rdp-check"><input id="rdpSmartSizing" type="checkbox">智能缩放</label><label class="rdp-check"><input id="rdpUseMultimon" type="checkbox">多显示器</label><label class="rdp-check"><input id="rdpRedirectClipboard" type="checkbox" checked>剪贴板</label><label class="rdp-check"><input id="rdpRedirectPrinters" type="checkbox">打印机</label><label><span>音频播放</span><select id="rdpAudioPlayback"><option value="0">在本机播放</option><option value="1">在远端播放</option><option value="2">禁用</option></select></label><label class="rdp-check"><input id="rdpAudioCapture" type="checkbox">录制本机音频</label><label class="rdp-check"><input id="rdpMapDrives" type="checkbox">映射本地磁盘</label><label><span>指定磁盘（可选）</span><input id="rdpDriveIds" placeholder="例如 C,D；留空映射全部"></label></div><details class="rdp-gateway"><summary>RD Gateway</summary><div><label><span>使用方式</span><select id="rdpGatewayUsage"><option value="0">不使用</option><option value="1">始终使用</option><option value="2">直连失败后使用</option><option value="3">系统默认</option><option value="4">检测本地地址</option></select></label><label><span>网关地址</span><input id="rdpGatewayAddress" placeholder="gateway.example.com:443"></label><label><span>网关用户名</span><input id="rdpGatewayUsername" placeholder="DOMAIN\\user"></label></div><small>网关密码由 mstsc 安全提示临时输入，不写入主机配置。</small></details></div>');
   $("#rdpOptionsField .rdp-options-grid").insertAdjacentHTML(
     "afterbegin",
     '<label class="rdp-jump-host"><span>经 SSH 主机建立隧道</span><select id="rdpJumpHostId"><option value="">不使用 SSH 跳板</option></select></label>',
@@ -5877,15 +5945,16 @@ function openHost(h = {}, fromWorkspace = false) {
   $("#keepAlive").value = h.keepAlive || 30;
   $("#proxyPort").value = h.proxyPort || 20808;
   $("#proxyEnabled").checked = Boolean(h.proxyEnabled);
+  const isNewHost = !h.id && !h.rdpResolution;
   $("#rdpResolution").value = h.rdpResolution || "1280x1024";
   $("#rdpDisplayMode").value = h.rdpDisplayMode || "window";
-  $("#rdpMapDrives").checked = h.rdpResolution ? Boolean(h.rdpMapDrives) : true;
-  $("#rdpSmartSizing").checked = Boolean(h.rdpSmartSizing);
+  $("#rdpMapDrives").checked = Boolean(h.rdpMapDrives);
+  $("#rdpSmartSizing").checked = isNewHost ? true : Boolean(h.rdpSmartSizing);
   $("#rdpUseMultimon").checked = Boolean(h.rdpUseMultimon);
   $("#rdpRedirectClipboard").checked = h.rdpRedirectClipboard !== false;
   $("#rdpRedirectPrinters").checked = Boolean(h.rdpRedirectPrinters);
   $("#rdpAudioCapture").checked = Boolean(h.rdpAudioCapture);
-  $("#rdpAudioPlayback").value = String(h.rdpAudioPlayback ?? 0);
+  $("#rdpAudioPlayback").value = String(isNewHost ? 2 : (h.rdpAudioPlayback ?? 0));
   $("#rdpGatewayUsage").value = String(h.rdpGatewayUsage ?? 0);
   $("#rdpDriveIds").value = Array.isArray(h.rdpDriveIds) ? h.rdpDriveIds.join(", ") : "";
   fillRDPJumpHostSelect(h.rdpJumpHostId || "", h.id || "");
@@ -6626,6 +6695,10 @@ $("#hostList").onclick = async (e) => {
     if ((host.protocol || "ssh").toLowerCase() === "rdp") {
       const result = await connectHostById(host.id);
       if (result?.status === "failed") toast(result.error || "RDP 连接失败", true);
+      else if (result?.skipped) {
+        await api().FocusHostRDP?.(host.id);
+        toast("远程桌面已在运行中（已为您切回窗口），如需重连请点击“重新连接”");
+      }
       return;
     }
     return sessionFor(host.id).connected ? undefined : connect();
@@ -7669,13 +7742,17 @@ async function reconnectCurrent() {
       session.closing = false;
     }
     if (state.sessions[id] !== session || state.selected !== id) return;
-  } else if (session.rdpSessionId) {
+  } else {
     const rdpSessionId = session.rdpSessionId;
     session.closing = true;
     session.connected = false;
     session.rdpSessionId = "";
     try {
-      await api().CloseRDP(rdpSessionId);
+      if (rdpSessionId) {
+        await api().CloseRDP(rdpSessionId);
+      } else if (typeof api().CloseHostRDP === "function") {
+        await api().CloseHostRDP(id);
+      }
     } catch (error) {
       if (!/不存在|已经退出/.test(String(error))) throw error;
     } finally {
@@ -8322,7 +8399,17 @@ async function checkHostLatencies(ids) {
   renderHosts();
 }
 async function checkAllHostLatencies() {
-  await checkHostLatencies((state.settings.hosts || []).filter((h) => !h.deleted).map((h) => h.id));
+  await checkHostLatencies(
+    (state.settings.hosts || [])
+      .filter((h) => {
+        if (h.deleted) return false;
+        if ((h.protocol || "ssh").toLowerCase() === "rdp" && state.sessions[h.id]?.connected) {
+          return false;
+        }
+        return true;
+      })
+      .map((h) => h.id),
+  );
 }
 $("#copyHostIP").onclick = async () => {
   const host = selected();

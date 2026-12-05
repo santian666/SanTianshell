@@ -1231,6 +1231,41 @@ func (a *App) PreviewBackupDiff(targetAlias, backupPath string) (core.BackupDiff
 	return a.service.PreviewBackupDiff(targetAlias, backupPath)
 }
 
+func (a *App) GetPortLimitState(alias string) core.PortLimitState {
+	if err := a.requireAccess(); err != nil {
+		return core.PortLimitState{Success: false, Alias: alias, State: "error", Message: err.Error()}
+	}
+	return a.service.GetPortLimitState(alias)
+}
+
+func (a *App) InstallPortLimit(alias string) core.PortLimitState {
+	if err := a.requireAccess(); err != nil {
+		return core.PortLimitState{Success: false, Alias: alias, State: "error", Message: err.Error()}
+	}
+	return a.service.InstallPortLimit(alias)
+}
+
+func (a *App) StartPortLimitService(alias string) core.PortLimitState {
+	if err := a.requireAccess(); err != nil {
+		return core.PortLimitState{Success: false, Alias: alias, State: "error", Message: err.Error()}
+	}
+	return a.service.StartPortLimitService(alias)
+}
+
+func (a *App) UninstallPortLimit(alias string) core.CommandResult {
+	if err := a.requireAccess(); err != nil {
+		return core.CommandResult{Success: false, ExitCode: -1, Message: err.Error()}
+	}
+	return a.service.UninstallPortLimit(alias)
+}
+
+func (a *App) ExecutePortLimitAction(alias string, req core.PortLimitActionRequest) core.PortLimitActionResponse {
+	if err := a.requireAccess(); err != nil {
+		return core.PortLimitActionResponse{OK: false, Error: err.Error()}
+	}
+	return a.service.ExecutePortLimitAction(alias, req)
+}
+
 func downloadDirectory() string {
 	home, err := os.UserHomeDir()
 	if err != nil {

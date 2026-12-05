@@ -342,6 +342,7 @@ func (f *Forward) accept(handler func(net.Conn)) {
 
 func (f *Forward) handleLocal(client SSHDialer, local net.Conn) {
 	defer f.release(local)
+	configureTCPConn(local)
 	remote, err := f.dialSSH(client, f.targetAddress)
 	if err != nil {
 		f.recordConnectionError(fmt.Errorf("本地转发连接目标失败: %w", err))
@@ -361,12 +362,14 @@ func (f *Forward) handleLocal(client SSHDialer, local net.Conn) {
 
 func (f *Forward) handleRemote(remote net.Conn) {
 	defer f.release(remote)
+	configureTCPConn(remote)
 	dialer := net.Dialer{Timeout: f.connectTimeout}
 	local, err := dialer.DialContext(f.ctx, "tcp", f.targetAddress)
 	if err != nil {
 		f.recordConnectionError(fmt.Errorf("远程转发连接本地目标失败: %w", err))
 		return
 	}
+	configureTCPConn(local)
 	if !f.track(local) {
 		_ = local.Close()
 		return
@@ -377,6 +380,7 @@ func (f *Forward) handleRemote(remote net.Conn) {
 
 func (f *Forward) handleDynamic(client SSHDialer, local net.Conn) {
 	defer f.release(local)
+	configureTCPConn(local)
 	if err := local.SetDeadline(time.Now().Add(f.handshakeTimeout)); err != nil {
 		f.recordConnectionError(fmt.Errorf("设置 SOCKS5 握手超时失败: %w", err))
 		return
@@ -552,6 +556,25 @@ func (f *Forward) finish() {
 	})
 }
 
+const forwardCopyBufferSize = 128 * 1024
+
+var forwardBufferPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, forwardCopyBufferSize)
+		return &buf
+	},
+}
+
+func configureTCPConn(conn net.Conn) {
+	tcp, ok := conn.(*net.TCPConn)
+	if !ok {
+		return
+	}
+	_ = tcp.SetNoDelay(true)
+	_ = tcp.SetKeepAlive(true)
+	_ = tcp.SetKeepAlivePeriod(30 * time.Second)
+}
+
 func bridge(left, right net.Conn) {
 	var copies sync.WaitGroup
 	copies.Add(2)
@@ -564,7 +587,9 @@ func bridge(left, right net.Conn) {
 
 func copyHalf(group *sync.WaitGroup, destination, source net.Conn) {
 	defer group.Done()
-	_, _ = io.Copy(destination, source)
+	bufPtr := forwardBufferPool.Get().(*[]byte)
+	defer forwardBufferPool.Put(bufPtr)
+	_, _ = io.CopyBuffer(destination, source, *bufPtr)
 	if closer, ok := destination.(interface{ CloseWrite() error }); ok {
 		_ = closer.CloseWrite()
 	}

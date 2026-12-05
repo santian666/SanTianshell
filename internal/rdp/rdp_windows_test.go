@@ -142,6 +142,48 @@ func TestRDPContentMapsAdvancedOptions(t *testing.T) {
 	}
 }
 
+func TestRDPContentIncludesFluencyAndDisablesUnexpectedDeviceRedirection(t *testing.T) {
+	t.Parallel()
+	config, err := normalizeOptions(Options{
+		Address:  "server.example:3389",
+		Username: "administrator",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := decodeRDPContent(t, buildRDPContent(config))
+	for _, line := range []string{
+		"session bpp:i:32",
+		"dynamic resolution:i:1",
+		"connection type:i:7",
+		"networkautodetect:i:1",
+		"bandwidthautodetect:i:1",
+		"compression:i:1",
+		"bitmapcachepersistenable:i:1",
+		"autoreconnection enabled:i:1",
+		"maxreconnectattempts:i:20",
+		"videoplaybackmode:i:1",
+		"disable wallpaper:i:1",
+		"disable full window drag:i:1",
+		"disable menu anims:i:1",
+		"allow font smoothing:i:1",
+		"redirectcomports:i:0",
+		"redirectsmartcards:i:0",
+		"redirectposdevices:i:0",
+		"redirectwebauthn:i:0",
+		"redirectlocation:i:0",
+		"devicestoredirect:s:",
+		"usbdevicestoredirect:s:",
+		"camerastoredirect:s:",
+		"promptcredentialonce:i:1",
+		"negotiate security layer:i:1",
+	} {
+		if !strings.Contains(content, line+"\r\n") {
+			t.Errorf("RDP 配置缺少流畅度/设备隔离项 %q", line)
+		}
+	}
+}
+
 func TestNormalizeGatewayAddress(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

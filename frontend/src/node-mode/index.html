@@ -803,6 +803,220 @@
     </div>
   </div>
 
+  <div class="modal hidden" id="portLimitModal">
+    <div class="modal-card wide pl-modal-card">
+      <div class="modal-head">
+        <div class="pl-head-title">
+          <strong id="plModalTitle">PortLimit 端口限速</strong>
+          <span class="badge muted" id="plHeaderBadge">检测中</span>
+        </div>
+        <button class="icon-btn" id="closePortLimitModalBtn" aria-label="关闭">x</button>
+      </div>
+      <div class="modal-body pl-modal-body">
+        <div id="plLoadingView" class="pl-loading-view">
+          <div class="pl-loading-text" id="plLoadingText">正在连接 VPS 检测 PortLimit 状态...</div>
+        </div>
+
+        <div id="plInstallView" class="pl-install-view hidden">
+          <div class="pl-install-hero">
+            <div class="pl-install-icon">⚡</div>
+            <div class="pl-install-info">
+              <h3 id="plInstallHeading">当前 VPS 尚未安装 PortLimit 端口限速</h3>
+              <p id="plInstallDesc">PortLimit 是基于 Linux eBPF (TC EDT) / nftables 的低开销内核级单端口限速工具。安装后可直接在当前弹窗内实时控速、调速与诊断，无需手动登录 VPS。</p>
+              <div class="pl-feature-tags">
+                <span>默认 10000-60000 端口</span>
+                <span>默认每端口 30 Mbps (3.75 MB/s)</span>
+                <span>自动保护 SSH 端口</span>
+                <span>兼容 BBR / fq / sing-box</span>
+                <span>开机自动运行</span>
+              </div>
+              <div class="pl-install-actions">
+                <button class="btn primary" id="plInstallBtn" type="button">一键自动安装</button>
+                <button class="btn success hidden" id="plStartServiceBtn" type="button">启动后台服务</button>
+                <button class="btn secondary" id="plRecheckBtn" type="button">重新检测</button>
+              </div>
+              <div class="pl-inline-msg muted" id="plInstallStatusMsg"></div>
+            </div>
+          </div>
+          <div id="plInstallLogWrap" class="pl-log-wrap hidden">
+            <div class="pl-log-head">安装 / 执行输出</div>
+            <pre class="pl-log-pre" id="plInstallLog"></pre>
+          </div>
+        </div>
+
+        <div id="plManageView" class="pl-manage-view hidden">
+          <div class="pl-topbar">
+            <div class="pl-topbar-left">
+              <span class="pl-status-pill" id="plLiveStatusPill">运行中</span>
+              <span class="muted" id="plMetaSummary">v—</span>
+            </div>
+            <div class="pl-topbar-right">
+              <button class="btn small warning" id="plPauseToggleBtn" type="button">暂停限速</button>
+              <label class="pl-auto-refresh"><input id="plAutoRefresh" type="checkbox" />自动刷新(3s)</label>
+              <button class="btn small secondary" id="plRefreshBtn" type="button">刷新</button>
+              <button class="btn small danger-soft" id="plUninstallBtn" type="button">卸载</button>
+            </div>
+          </div>
+
+          <div class="pl-kpi-grid">
+            <div class="pl-kpi-card">
+              <span>默认限速与范围</span>
+              <strong id="plKpiDefault">—</strong>
+              <small id="plKpiModeDir">—</small>
+            </div>
+            <div class="pl-kpi-card">
+              <span>已控速 / 监听 / 自定义</span>
+              <strong id="plKpiCounts">—</strong>
+              <small id="plKpiProtected">SSH免限速: —</small>
+            </div>
+            <div class="pl-kpi-card">
+              <span>实时总下行 (出站 TX)</span>
+              <strong id="plKpiTx">0 bps</strong>
+              <small id="plKpiRx">实时总上行 (入站 RX): 0 bps</small>
+            </div>
+            <div class="pl-kpi-card">
+              <span>内核引擎与网卡</span>
+              <strong id="plKpiEngine">—</strong>
+              <small id="plKpiNics">—</small>
+            </div>
+          </div>
+
+          <div class="pl-inline-banner hidden" id="plFallbackBanner"></div>
+          <div class="pl-inline-feedback hidden" id="plActionFeedback"></div>
+
+          <div class="debug-tabs pl-tabs" id="plTabs">
+            <button class="debug-tab active" type="button" data-pl-tab="ports">活跃端口与限速</button>
+            <button class="debug-tab" type="button" data-pl-tab="settings">全局策略与白名单</button>
+            <button class="debug-tab" type="button" data-pl-tab="diagnostics">系统与队列诊断</button>
+          </div>
+
+          <div class="pl-tab-panel" id="plTabPorts">
+            <div class="pl-controls-grid">
+              <div class="pl-control-box">
+                <div class="pl-control-title">单端口限速</div>
+                <div class="pl-control-row">
+                  <input id="plSinglePort" type="number" min="1" max="65535" placeholder="端口号 (如 20001)" />
+                  <input id="plSingleRate" type="text" placeholder="速率 (如 50 / 10MB/s / 0不限速)" />
+                  <button class="btn small primary" id="plSetPortBtn" type="button">应用</button>
+                  <button class="btn small secondary" id="plClearPortBtn" type="button">恢复默认</button>
+                </div>
+              </div>
+              <div class="pl-control-box">
+                <div class="pl-control-title">批量端口段限速</div>
+                <div class="pl-control-row">
+                  <input id="plRangeStart" type="number" min="1" max="65535" placeholder="起始端口" />
+                  <span class="muted">-</span>
+                  <input id="plRangeEnd" type="number" min="1" max="65535" placeholder="结束端口" />
+                  <input id="plRangeRate" type="text" placeholder="速率 (如 20Mbps / 0)" />
+                  <button class="btn small primary" id="plSetRangeBtn" type="button">批量设置</button>
+                  <button class="btn small secondary" id="plClearRangeBtn" type="button">清除段规则</button>
+                  <button class="btn small danger-soft" id="plClearAllBtn" type="button">清空全部自定义</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="pl-table-toolbar">
+              <input id="plPortFilter" type="text" placeholder="搜索端口号..." />
+              <label class="pl-auto-refresh"><input id="plSortByTraffic" type="checkbox" />按实时流量排序</label>
+              <span class="muted" id="plPortTableSummary">共 0 个端口</span>
+            </div>
+
+            <div class="table-card flat pl-table-wrap">
+              <table class="pl-ports-table">
+                <thead>
+                  <tr>
+                    <th>端口</th>
+                    <th>协议</th>
+                    <th>状态</th>
+                    <th>当前限速</th>
+                    <th>实时下行(TX)</th>
+                    <th>实时上行(RX)</th>
+                    <th>ECN / 丢包</th>
+                    <th>快捷操作</th>
+                  </tr>
+                </thead>
+                <tbody id="plPortRows">
+                  <tr><td colspan="8" class="muted center">暂无端口数据</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="pl-tab-panel hidden" id="plTabSettings">
+            <div class="pl-settings-grid">
+              <div class="pl-setting-card">
+                <h4>默认限速与显示单位</h4>
+                <div class="pl-control-row">
+                  <input id="plDefaultRateInput" type="text" placeholder="如 30Mbps / 5MB/s / 0" />
+                  <button class="btn small primary" id="plSaveDefaultRateBtn" type="button">保存默认限速</button>
+                </div>
+                <div class="pl-control-row" style="margin-top:10px;">
+                  <span class="muted">显示与输入单位：</span>
+                  <button class="btn small secondary" id="plUnitMbpsBtn" type="button">Mbps</button>
+                  <button class="btn small secondary" id="plUnitMBpsBtn" type="button">MB/s</button>
+                </div>
+              </div>
+
+              <div class="pl-setting-card">
+                <h4>默认控速端口范围</h4>
+                <div class="pl-control-row">
+                  <input id="plBoundMin" type="number" min="1" max="65535" placeholder="起始端口 (10000)" />
+                  <span class="muted">-</span>
+                  <input id="plBoundMax" type="number" min="1" max="65535" placeholder="结束端口 (60000)" />
+                  <button class="btn small primary" id="plSaveBoundsBtn" type="button">保存范围</button>
+                </div>
+                <small class="muted">范围内未单独配置的端口会自动应用默认限速（SSH 端口始终免限速）。</small>
+              </div>
+
+              <div class="pl-setting-card">
+                <h4>限速方向与端口发现模式</h4>
+                <div class="pl-control-row">
+                  <select id="plDirectionSelect">
+                    <option value="both">双向独立限速 (both)</option>
+                    <option value="egress">仅出站 / 用户下载 (egress)</option>
+                    <option value="ingress">仅入站 / 用户上传 (ingress)</option>
+                  </select>
+                  <button class="btn small primary" id="plSaveDirectionBtn" type="button">应用方向</button>
+                </div>
+                <div class="pl-control-row" style="margin-top:10px;">
+                  <select id="plModeSelect">
+                    <option value="range">全端口范围模式 (range · 范围内全部预限速)</option>
+                    <option value="auto">智能监听模式 (auto · 仅监听端口限速)</option>
+                  </select>
+                  <button class="btn small primary" id="plSaveModeBtn" type="button">应用模式</button>
+                </div>
+              </div>
+
+              <div class="pl-setting-card">
+                <h4>免限速白名单端口</h4>
+                <div class="pl-control-row">
+                  <input id="plWhitelistInput" type="number" min="1" max="65535" placeholder="输入端口号 (如 443)" />
+                  <button class="btn small primary" id="plAddWhitelistBtn" type="button">加入白名单</button>
+                </div>
+                <div class="pl-whitelist-chips" id="plWhitelistChips">
+                  <span class="muted">暂无自定义白名单端口</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="pl-tab-panel hidden" id="plTabDiagnostics">
+            <div class="pl-diag-toolbar">
+              <span class="muted">检测 VPS 内核版本、BBR 拥塞控制、默认队列（fq）、sing-box 与网卡挂载状态</span>
+              <button class="btn small secondary" id="plRefreshDiagBtn" type="button">重新诊断</button>
+            </div>
+            <div id="plDiagBody" class="pl-diag-body">
+              <div class="muted center" style="padding:24px;">点击“系统与队列诊断”加载实时诊断信息...</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn secondary" id="closePortLimitModalBtn2" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal hidden" id="middleLogModal">
     <div class="modal-card wide middle-log-card">
       <div class="modal-head">

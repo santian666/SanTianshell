@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"santianshell/internal/rdp"
 	"santianshell/internal/remote"
@@ -282,5 +283,77 @@ func TestRDPStatusForUIClearsIntentionalCloseError(t *testing.T) {
 	})
 	if !errors.Is(natural.Err, rawErr) || natural.Error != rawErr.Error() {
 		t.Fatal("自然异常退出的原始错误被清除")
+	}
+}
+
+func TestValidateAndRegisterRDPSessionLockedRejectsDuplicateActiveHostSession(t *testing.T) {
+	app := &App{
+		unlocked: true,
+		settings: Settings{Hosts: []remote.Host{
+			{ID: "rdp-1", Protocol: "rdp", Address: "198.51.100.10", Username: "administrator"},
+		}},
+	}
+	first := &rdp.Session{ID: "rdp-session-1"}
+	second := &rdp.Session{ID: "rdp-session-2"}
+
+	app.mu.Lock()
+	if err := app.validateAndRegisterRDPSessionLocked("rdp-1", "", first); err != nil {
+		app.mu.Unlock()
+		t.Fatalf("首次登记 RDP 会话失败: %v", err)
+	}
+	dupErr := app.validateAndRegisterRDPSessionLocked("rdp-1", "", second)
+	app.mu.Unlock()
+	if dupErr == nil || !strings.Contains(dupErr.Error(), "正在运行") {
+		t.Fatalf("同一主机重复登记活跃 RDP 会话未被拦截: %v", dupErr)
+	}
+
+	if _, err := app.OpenRDP("rdp-1"); err == nil || !strings.Contains(err.Error(), "正在运行") {
+		t.Fatalf("OpenRDP 未拦截已存在活跃会话的主机: %v", err)
+	}
+
+	// 标记旧会话正在关闭后，应允许重新连接登记新会话。
+	app.mu.Lock()
+	app.rdpSessionClosing[first.ID] = struct{}{}
+	reconnectErr := app.validateAndRegisterRDPSessionLocked("rdp-1", "", second)
+	app.mu.Unlock()
+	if reconnectErr != nil {
+		t.Fatalf("旧会话关闭中时重连登记被误拒: %v", reconnectErr)
+	}
+}
+
+func TestValidateAndRegisterRDPSessionRejectsMidLaunchHostMutation(t *testing.T) {
+	initial := remote.Host{ID: "rdp-rev", Protocol: "rdp", Address: "198.51.100.10", Port: 3389, Username: "administrator", Password: "old"}
+	expectedRev := rdpLaunchRevision(initial)
+	mutated := initial
+	mutated.Address = "198.51.100.99"
+
+	app := &App{
+		unlocked: true,
+		settings: Settings{Hosts: []remote.Host{mutated}},
+	}
+	session := &rdp.Session{ID: "rdp-rev-1"}
+	app.mu.Lock()
+	err := app.validateAndRegisterRDPSessionWithRevisionLocked("rdp-rev", "", expectedRev, session)
+	app.mu.Unlock()
+	if err == nil || !strings.Contains(err.Error(), "变化") {
+		t.Fatalf("启动期间修改主机地址未被拦截: %v", err)
+	}
+}
+
+func TestFilterRDPJumpForwardErrorsToleratesTransientReconnectBlip(t *testing.T) {
+	// 稳定运行超过 8s 后，偶发 1~2 次重连抖动不应立即上报致命错误；连续第 3 次才上报。
+	src := make(chan error, 4)
+	filtered := filterRDPJumpForwardErrors(time.Now().Add(-10*time.Second), src, func() bool { return false })
+	src <- errors.New("transient 1")
+	src <- errors.New("transient 2")
+	src <- errors.New("persistent 3")
+	close(src)
+
+	var got []error
+	for err := range filtered {
+		got = append(got, err)
+	}
+	if len(got) != 1 || got[0].Error() != "persistent 3" {
+		t.Fatalf("期望仅在第 3 次连续失败时上报，实际收到: %v", got)
 	}
 }

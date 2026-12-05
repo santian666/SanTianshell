@@ -337,3 +337,23 @@ export function UploadAllJSON(arg1) {
 export function UploadAllJSONAndDeleteRemoteNodes(arg1, arg2) {
   return window['go']['nodemode']['App']['UploadAllJSONAndDeleteRemoteNodes'](arg1, arg2);
 }
+
+export function GetPortLimitState(arg1) {
+  return window['go']['nodemode']['App']['GetPortLimitState'](arg1);
+}
+
+export function InstallPortLimit(arg1) {
+  return window['go']['nodemode']['App']['InstallPortLimit'](arg1);
+}
+
+export function StartPortLimitService(arg1) {
+  return window['go']['nodemode']['App']['StartPortLimitService'](arg1);
+}
+
+export function UninstallPortLimit(arg1) {
+  return window['go']['nodemode']['App']['UninstallPortLimit'](arg1);
+}
+
+export function ExecutePortLimitAction(arg1, arg2) {
+  return window['go']['nodemode']['App']['ExecutePortLimitAction'](arg1, arg2);
+}

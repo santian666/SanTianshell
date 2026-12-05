@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -178,6 +179,28 @@ func TestTCPForwardConcurrentCloseSuppressesCancellationError(t *testing.T) {
 	case <-serverDone:
 	case <-time.After(2 * time.Second):
 		t.Fatal("主动关闭后 SOCKS5 连接未及时结束")
+	}
+}
+
+func TestTCPForwardIgnoresBenignPeerResetErrors(t *testing.T) {
+	forward := &TCPForward{errors: make(chan error, tcpForwardErrorBuffer)}
+	benignErrors := []error{
+		io.EOF,
+		net.ErrClosed,
+		syscall.ECONNRESET,
+		syscall.ECONNABORTED,
+		errors.New("read tcp 127.0.0.1:12345: wsarecv: An existing connection was forcibly closed by the remote host."),
+	}
+	var wg sync.WaitGroup
+	for _, err := range benignErrors {
+		wg.Add(1)
+		go forward.copy(&wg, io.Discard, failingReader{err: err}, "测试重置")
+	}
+	wg.Wait()
+	select {
+	case runtimeErr := <-forward.Errors():
+		t.Fatalf("对端正常重置不应作为致命隧道错误上报: %v", runtimeErr)
+	default:
 	}
 }
 

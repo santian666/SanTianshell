@@ -36,7 +36,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const appVersion = "0.1.41"
+const appVersion = "0.1.45"
 
 const (
 	maxAIModelsResponseSize  = 2 << 20
@@ -194,6 +194,7 @@ type App struct {
 	rdpSessionHosts      map[string]string
 	rdpSessionJumps      map[string]string
 	rdpSessionClosing    map[string]struct{}
+	rdpOpeningHosts      map[string]struct{}
 	portForwardMu        sync.RWMutex
 	portForwards         map[string]*appPortForward
 	queueMu              sync.Mutex
@@ -240,7 +241,7 @@ func NewApp() (*App, error) {
 		return nil, err
 	}
 	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
-	a := &App{store: s, settings: defaultSettings(), shells: map[string]*remote.Shell{}, shellEpochs: map[string]uint64{}, shellClientEpochs: map[string]int{}, shellHostRevisions: map[string]string{}, hostOSReleases: map[string]string{}, connections: remote.NewConnectionManager(), aiAgent: aiagent.NewController(), rdpRunner: rdp.NewRunner(), rdpSessions: map[string]*rdp.Session{}, rdpSessionHosts: map[string]string{}, rdpSessionJumps: map[string]string{}, rdpSessionClosing: map[string]struct{}{}, portForwards: map[string]*appPortForward{}, queueRuns: map[string]*queueRunState{}, sshPrompts: sshprompt.New(), temporaryHosts: map[string]remote.Host{}, transientPasswords: map[string]string{}, lifecycleCtx: lifecycleCtx, lifecycleCancel: lifecycleCancel, updateManager: newAppUpdateManager()}
+	a := &App{store: s, settings: defaultSettings(), shells: map[string]*remote.Shell{}, shellEpochs: map[string]uint64{}, shellClientEpochs: map[string]int{}, shellHostRevisions: map[string]string{}, hostOSReleases: map[string]string{}, connections: remote.NewConnectionManager(), aiAgent: aiagent.NewController(), rdpRunner: rdp.NewRunner(), rdpSessions: map[string]*rdp.Session{}, rdpSessionHosts: map[string]string{}, rdpSessionJumps: map[string]string{}, rdpSessionClosing: map[string]struct{}{}, rdpOpeningHosts: map[string]struct{}{}, portForwards: map[string]*appPortForward{}, queueRuns: map[string]*queueRunState{}, sshPrompts: sshprompt.New(), temporaryHosts: map[string]remote.Host{}, transientPasswords: map[string]string{}, lifecycleCtx: lifecycleCtx, lifecycleCancel: lifecycleCancel, updateManager: newAppUpdateManager()}
 	if err := s.Load(&a.settings); err != nil {
 		return nil, fmt.Errorf("读取配置失败: %w", err)
 	}

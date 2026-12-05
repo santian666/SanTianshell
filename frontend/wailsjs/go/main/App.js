@@ -50,6 +50,14 @@ export function CloseRDP(arg1) {
   return window['go']['main']['App']['CloseRDP'](arg1);
 }
 
+export function CloseHostRDP(arg1) {
+  return window['go']['main']['App']['CloseHostRDP'](arg1);
+}
+
+export function FocusHostRDP(arg1) {
+  return window['go']['main']['App']['FocusHostRDP'](arg1);
+}
+
 export function CloseTerminal(arg1) {
   return window['go']['main']['App']['CloseTerminal'](arg1);
 }

@@ -275,6 +275,7 @@ func TestLockedAppRejectsProtectedOperationsAndNodeMode(t *testing.T) {
 	checkLocked("RunQueueStep", err)
 	checkLocked("ReplySSHInteraction", app.ReplySSHInteraction("req-1", true, nil))
 	checkLocked("CloseRDP", app.CloseRDP("rdp-1"))
+	checkLocked("CloseHostRDP", app.CloseHostRDP("host-1"))
 	checkLocked("ApproveAIAgent", app.ApproveAIAgent("r1", "a1", true))
 	checkLocked("AnswerAIAgent", app.AnswerAIAgent("r1", "a1", "yes"))
 	checkLocked("StopAIAgent", app.StopAIAgent("r1"))
@@ -301,6 +302,12 @@ func TestLockedAppRejectsProtectedOperationsAndNodeMode(t *testing.T) {
 	}
 	if state := nm.RefreshVPSState("vps-1", false); !strings.Contains(state.Message, "软件已锁定") {
 		t.Fatalf("锁屏状态下 nodemode.RefreshVPSState 未被拦截: %#v", state)
+	}
+	if plState := nm.GetPortLimitState("vps-1"); plState.Success || !strings.Contains(plState.Message, "软件已锁定") {
+		t.Fatalf("锁屏状态下 nodemode.GetPortLimitState 未被拦截: %#v", plState)
+	}
+	if plAct := nm.ExecutePortLimitAction("vps-1", core.PortLimitActionRequest{Action: "status"}); plAct.OK || !strings.Contains(plAct.Error, "软件已锁定") {
+		t.Fatalf("锁屏状态下 nodemode.ExecutePortLimitAction 未被拦截: %#v", plAct)
 	}
 
 	app.mu.Lock()

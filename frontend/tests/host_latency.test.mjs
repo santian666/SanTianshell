@@ -68,17 +68,14 @@ test("主机延迟按钮只保留一个点击入口", () => {
   );
 });
 
-test("RDP 从主机页面连接时不切换到工作台", () => {
+test("RDP 从主机页面连接时切换到远程桌面控制面板并提示运行中状态", () => {
   const rdpBranch = mainSource.match(
     /if \(e\.target\.closest\("\.connectHost"\)\) \{([\s\S]*?)\n  \}/,
   )?.[1] || "";
+  assert.match(rdpBranch, /selectHost\(host\.id\)/);
   assert.match(rdpBranch, /host\.protocol[\s\S]*=== "rdp"/);
   assert.match(rdpBranch, /connectHostById\(host\.id\)/);
-  assert.match(rdpBranch, /hostDrawer"\)\.classList\.remove\("hidden"\)/);
-  assert.ok(
-    rdpBranch.indexOf('=== "rdp"') < rdpBranch.indexOf("selectHost(host.id)"),
-    "RDP 分支必须在切换工作台前返回",
-  );
+  assert.match(rdpBranch, /result\?\.skipped/);
 });
 
 test("手动延迟检测与 SSH 会话状态解耦", async () => {
@@ -99,7 +96,7 @@ test("手动延迟检测与 SSH 会话状态解耦", async () => {
 });
 
 test("工作台 SSH 延迟与主机列表 TCP 延迟状态隔离", async () => {
-  assert.match(mainSource, /function sessionLatencyTargetText\([\s\S]*SSH RTT/);
+  assert.match(mainSource, /function sessionLatencyTargetText\([\s\S]*RTT/);
   assert.match(mainSource, /api\(\)\.CheckConnectedHostLatency\(id, epoch\)/);
   const source = extractFunction("updateSessionLatency");
   assert.doesNotMatch(source, /state\.latencies/);
@@ -112,7 +109,14 @@ test("工作台 SSH 延迟与主机列表 TCP 延迟状态隔离", async () => {
 test("监控卡片标题保持单行并让右侧状态自适应省略", () => {
   assert.match(layoutSource, /\.monitor-side \.card-title > b\s*\{[\s\S]*white-space:\s*nowrap/);
   assert.match(layoutSource, /\.monitor-side \.card-title > span\s*\{[\s\S]*text-align:\s*right[\s\S]*text-overflow:\s*ellipsis[\s\S]*white-space:\s*nowrap/);
-  assert.match(mainSource, /return `SSH RTT · \$\{host\?\.address/);
+  assert.match(mainSource, /return `\$\{protocol\} RTT · \$\{host\?\.address/);
+});
+
+test("批量测速跳过已连接的 RDP 主机且 VPS 操作包含端口限速入口", () => {
+  const batchSource = extractFunction("checkAllHostLatencies");
+  assert.match(batchSource, /=== "rdp" && state\.sessions\[h\.id\]\?\.connected/);
+  const buttonsSource = extractFunction("vpsActionButtons");
+  assert.match(buttonsSource, /data-vps-action="openPortLimit"/);
 });
 
 test("手动延迟检测失败后会释放检测状态并保留真实原因", async () => {
