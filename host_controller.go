@@ -267,6 +267,10 @@ func (a *App) invalidateSSHJumpDependents(upstreamID string) {
 	}
 }
 
+func (a *App) GetSystemProxy() remote.SystemProxyInfo {
+	return remote.ReadSystemProxy()
+}
+
 func normalizeSOCKS5(h *remote.Host) error {
 	if !h.ProxyEnabled {
 		return nil

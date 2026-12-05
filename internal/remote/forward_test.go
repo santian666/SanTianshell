@@ -21,6 +21,10 @@ func (r failingReader) Read([]byte) (int, error) {
 }
 
 func TestTCPForwardReportsSOCKS5DialError(t *testing.T) {
+	prevProvider := systemProxyProvider
+	systemProxyProvider = func() SystemProxyInfo { return SystemProxyInfo{} }
+	t.Cleanup(func() { systemProxyProvider = prevProvider })
+
 	closedListener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

@@ -27,7 +27,7 @@ func (a *App) CheckHostLatency(id string) (int64, error) {
 		}
 		h = a.wireSSHJumpDial(h, false, false)
 	}
-	return bestLatency(2, func() (int64, error) { return hostListLatency(h, true) })
+	return probeHostListLatency(h, true, 2)
 }
 
 func (a *App) CheckConnectedHostLatency(id string, clientEpoch int) (int64, error) {
@@ -49,7 +49,21 @@ func (a *App) CheckHostRTT(id string) (int64, error) {
 		}
 		h = a.wireSSHJumpDial(h, false, false)
 	}
-	return bestLatency(3, func() (int64, error) { return hostListLatency(h, false) })
+	return probeHostListLatency(h, false, 3)
+}
+
+func probeHostListLatency(h remote.Host, allowCache bool, directAttempts int) (int64, error) {
+	if h.ProxyEnabled || h.JumpDial != nil {
+		if supportsLocalProxyQuickLatency(h) {
+			if sys := remote.ReadSystemProxy(); !sys.Enabled || sys.Port == 20808 {
+				if latency, err := localProxyQuickLatency(allowCache); err == nil {
+					return latency, nil
+				}
+			}
+		}
+		return remote.Latency(h)
+	}
+	return bestLatency(directAttempts, func() (int64, error) { return hostListLatency(h, allowCache) })
 }
 
 func hostListLatency(h remote.Host, allowCache bool) (int64, error) {

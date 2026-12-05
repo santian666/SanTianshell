@@ -1146,6 +1146,8 @@ html.ui-scaled .security-settings,html.ui-scaled .about-grid article:last-child{
 .ssh-jump-host select{width:100%;height:32px;padding:5px 8px}
 .ssh-jump-note{margin:8px 0 0}
 #proxyEnabled:disabled{cursor:not-allowed;opacity:.55}
+#hostProxy h3{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.proxy-sync-btn{height:24px;padding:0 9px;font-size:11px;border-radius:5px;cursor:pointer}
 :root[data-theme="dark"] .rdp-route-note,:root[data-theme="dark"] .ssh-jump-note{color:#e0b36f}
 :root[data-theme="dark"] .ssh-jump-host{color:#94a3b8}
 :root[data-theme="dark"] .rdp-route-state{color:#9be7b6}

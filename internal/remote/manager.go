@@ -315,9 +315,9 @@ func (m *ConnectionManager) CloseAll() {
 }
 
 func connectionFingerprint(host Host) [32]byte {
-	value := fmt.Sprintf("%s\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s\x00%t\x00%s\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s",
+	value := fmt.Sprintf("%s\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s\x00%t\x00%s\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s",
 		host.Address, host.Port, host.Username, host.AuthType, host.Password, host.KeyPath, host.KeyContent,
 		host.ProxyEnabled, host.ProxyHost, host.ProxyPort, host.ProxyUsername, host.ProxyPassword,
-		host.KeyPassphrase, host.SSHJumpHostID, host.JumpFingerprint)
+		host.KeyPassphrase, host.SSHJumpHostID, host.JumpFingerprint, effectiveSystemProxyKey(host))
 	return sha256.Sum256([]byte(value))
 }

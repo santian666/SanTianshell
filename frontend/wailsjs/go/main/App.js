@@ -22,6 +22,10 @@ export function CheckAppUpdate() {
   return window['go']['main']['App']['CheckAppUpdate']();
 }
 
+export function GetSystemProxy() {
+  return window['go']['main']['App']['GetSystemProxy']();
+}
+
 export function CheckConnectedHostLatency(arg1, arg2) {
   return window['go']['main']['App']['CheckConnectedHostLatency'](arg1, arg2);
 }

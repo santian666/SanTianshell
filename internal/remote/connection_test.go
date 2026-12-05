@@ -404,6 +404,10 @@ func TestDialContextSOCKS5Stage(t *testing.T) {
 }
 
 func TestLatencyMeasuresSOCKS5TargetConnection(t *testing.T) {
+	prevProvider := systemProxyProvider
+	systemProxyProvider = func() SystemProxyInfo { return SystemProxyInfo{} }
+	t.Cleanup(func() { systemProxyProvider = prevProvider })
+
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -434,7 +438,7 @@ func TestLatencyMeasuresSOCKS5TargetConnection(t *testing.T) {
 		if _, writeErr := connection.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 22}); writeErr != nil {
 			return
 		}
-		probe := make([]byte, len("SSH-2.0-SanTianShell-Latency\r\n"))
+		probe := make([]byte, len(defaultSSHClientVersion+"\r\n"))
 		_ = connection.SetReadDeadline(time.Now().Add(time.Second))
 		if _, readErr := io.ReadFull(connection, probe); readErr != nil {
 			return
@@ -506,6 +510,74 @@ func TestManagedConnectionRetryDelay(t *testing.T) {
 	}
 	if got := managedConnectionRetryDelay(io.EOF, 2); got != time.Second {
 		t.Fatalf("第二次重试未指数退避：%s", got)
+	}
+}
+
+func TestParseSystemProxyAndHTTPConnectFallback(t *testing.T) {
+	info := ParseSystemProxyValue("http=127.0.0.1:10809;socks=127.0.0.1:10808")
+	if !info.Enabled || info.Host != "127.0.0.1" || info.Port != 10808 {
+		t.Fatalf("混合系统代理应优先选择 SOCKS 端口: %+v", info)
+	}
+	bare := ParseSystemProxyValue("127.0.0.1:7890")
+	if !bare.Enabled || bare.Host != "127.0.0.1" || bare.Port != 7890 {
+		t.Fatalf("裸 host:port 系统代理识别错误: %+v", bare)
+	}
+
+	// 模拟仅支持 HTTP CONNECT 的系统代理端口（如 v2rayN 10809）：首次收到 SOCKS5 握手返回 HTTP 400，随后接受 HTTP CONNECT 并附带 SSH Banner
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	go func() {
+		// 第 1 次连接：SOCKS5 探测 -> 返回 HTTP 400
+		c1, err1 := listener.Accept()
+		if err1 != nil {
+			return
+		}
+		var greet [3]byte
+		_, _ = io.ReadFull(c1, greet[:])
+		_, _ = io.WriteString(c1, "HTTP/1.1 400 Bad Request\r\n\r\n")
+		_ = c1.Close()
+
+		// 第 2 次连接：HTTP CONNECT 隧道 -> 返回 200 并粘包附带服务端 SSH Banner
+		c2, err2 := listener.Accept()
+		if err2 != nil {
+			return
+		}
+		defer c2.Close()
+		buf := make([]byte, 256)
+		n, _ := c2.Read(buf)
+		if !strings.HasPrefix(string(buf[:n]), "CONNECT 198.51.100.20:22 HTTP/1.1") {
+			return
+		}
+		_, _ = io.WriteString(c2, "HTTP/1.1 200 Connection established\r\n\r\nSSH-2.0-OpenSSH_9.6\r\n")
+		var clientBanner [64]byte
+		_, _ = c2.Read(clientBanner[:])
+	}()
+
+	proxyAddr := listener.Addr().(*net.TCPAddr)
+	prevProvider := systemProxyProvider
+	systemProxyProvider = func() SystemProxyInfo {
+		return ParseSystemProxyValue(net.JoinHostPort("127.0.0.1", strconv.Itoa(proxyAddr.Port)))
+	}
+	t.Cleanup(func() { systemProxyProvider = prevProvider })
+
+	// 主机仍保持默认 20808 端口时，应自动跟随当前开启的 Windows 系统代理并通过 HTTP CONNECT 建立隧道
+	latency, err := Latency(Host{
+		Address:      "198.51.100.20",
+		Port:         22,
+		Protocol:     "ssh",
+		ProxyEnabled: true,
+		ProxyHost:    "127.0.0.1",
+		ProxyPort:    20808,
+	})
+	if err != nil {
+		t.Fatalf("默认端口跟随系统 HTTP CONNECT 代理测速失败: %v", err)
+	}
+	if latency < 1 {
+		t.Fatalf("无效延迟: %d", latency)
 	}
 }
 

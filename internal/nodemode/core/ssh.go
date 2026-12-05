@@ -1897,8 +1897,9 @@ func (s *Service) connectSSHOnce(vps VPS, timeoutSeconds int) (*ssh.Client, erro
 		return nil, errors.New("未配置 SSH 密码或密钥")
 	}
 	config := &ssh.ClientConfig{
-		User: vps.Username,
-		Auth: authMethods,
+		User:          vps.Username,
+		Auth:          authMethods,
+		ClientVersion: "SSH-2.0-OpenSSH_9.6",
 		HostKeyCallback: func(hostname string, _ net.Addr, _ ssh.PublicKey) error {
 			return fmt.Errorf("拒绝未经验证的 SSH 主机密钥 (%s): 请通过主界面主机管理确认并保存主机指纹", hostname)
 		},

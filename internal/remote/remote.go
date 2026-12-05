@@ -428,11 +428,10 @@ func Latency(h Host) (int64, error) {
 	defer conn.Close()
 	if h.ProxyEnabled && (h.Protocol == "" || strings.EqualFold(h.Protocol, "ssh")) {
 		_ = conn.SetReadDeadline(time.Now().Add(timeout))
-		if _, err = conn.Write([]byte("SSH-2.0-SanTianShell-Latency\r\n")); err != nil {
+		if _, err = conn.Write([]byte(defaultSSHClientVersion + "\r\n")); err != nil {
 			return -1, fmt.Errorf("SOCKS5 隧道已建立，但无法向目标 SSH 服务发送延迟探测: %w", err)
 		}
-		var firstByte [1]byte
-		if _, err = io.ReadFull(conn, firstByte[:]); err != nil {
+		if err = drainSSHBannerLine(conn); err != nil {
 			return -1, fmt.Errorf("SOCKS5 隧道已建立，但目标 SSH 服务未返回响应: %w", err)
 		}
 	}
@@ -472,7 +471,7 @@ var tcpForwardBufferPool = sync.Pool{
 }
 
 func StartSOCKS5Forward(h Host, target string) (*TCPForward, int, error) {
-	if !h.ProxyEnabled || strings.TrimSpace(h.ProxyHost) == "" {
+	if !h.ProxyEnabled {
 		return nil, 0, errors.New("未启用 SOCKS5 代理")
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -1700,7 +1699,12 @@ func DialContext(ctx context.Context, h Host) (*ssh.Client, error) {
 	if timeout <= 0 {
 		timeout = 12
 	}
-	config := &ssh.ClientConfig{User: h.Username, Auth: auth, Timeout: time.Duration(timeout) * time.Second}
+	config := &ssh.ClientConfig{
+		User:          h.Username,
+		Auth:          auth,
+		ClientVersion: defaultSSHClientVersion,
+		Timeout:       time.Duration(timeout) * time.Second,
+	}
 	currentStage := StageSSHHandshake
 	pendingFingerprint := ""
 	config.HostKeyCallback = func(_ string, _ net.Addr, key ssh.PublicKey) error {
@@ -1956,52 +1960,87 @@ func dialSOCKS5Context(ctx context.Context, h Host, target string, timeout time.
 		return nil, err
 	}
 	progress := newConnectionProgress(h.ConnectionProgress)
-	proxyHost := strings.TrimSpace(h.ProxyHost)
-	if proxyHost == "" {
-		proxyHost = "127.0.0.1"
-	}
-	proxyPort := h.ProxyPort
-	if proxyPort == 0 {
-		proxyPort = 20808
-	}
-	if proxyPort < 1 || proxyPort > 65535 {
+	plans, err := buildProxyCandidatePlan(h)
+	if err != nil {
 		progress.report(StageSOCKS5)
-		return nil, wrapConnectionError(StageSOCKS5, errors.New("SOCKS5 代理端口必须在 1-65535 之间"))
+		return nil, wrapConnectionError(StageSOCKS5, err)
 	}
 	progress.report(StageDNS)
 	progress.report(StageTCP)
+
+	var lastErr error
+	hadAttempt := false
+	lastDialFailed := false
+	for _, plan := range plans {
+		if plan.onlyIfDialFails && hadAttempt && !lastDialFailed {
+			break
+		}
+		hadAttempt = true
+		conn, dialFailed, attemptErr := dialProxyEndpointContext(ctx, plan.endpoint, target, timeout, progress)
+		if attemptErr == nil {
+			return conn, nil
+		}
+		lastDialFailed = dialFailed
+		lastErr = attemptErr
+		if !dialFailed {
+			return nil, attemptErr
+		}
+	}
+	return nil, lastErr
+}
+
+func dialProxyEndpointContext(ctx context.Context, ep ProxyEndpoint, target string, timeout time.Duration, progress *connectionProgress) (net.Conn, bool, error) {
 	dialer := net.Dialer{Timeout: timeout}
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(proxyHost, strconv.Itoa(proxyPort)))
+	proxyAddr := net.JoinHostPort(ep.Host, strconv.Itoa(ep.Port))
+	conn, err := dialer.DialContext(ctx, "tcp", proxyAddr)
 	if err != nil {
 		stage := dialErrorStage(err)
 		progress.report(stage)
-		return nil, wrapConnectionError(stage, fmt.Errorf("连接 SOCKS5 代理失败: %w", errorWithContext(ctx, err)))
+		return nil, true, wrapConnectionError(stage, fmt.Errorf("连接 SOCKS5 代理失败: %w", errorWithContext(ctx, err)))
 	}
 	configureTCPConnection(conn)
+	progress.report(StageSOCKS5)
+
+	if ep.Scheme == "http" {
+		tunneled, httpErr := negotiateHTTPConnect(ctx, conn, ep, target, timeout)
+		return tunneled, false, httpErr
+	}
+
 	stopCancelWatch := closeConnectionOnCancel(ctx, conn)
 	defer stopCancelWatch()
-	progress.report(StageSOCKS5)
-	fail := func(err error) (net.Conn, error) {
+	fail := func(err error) (net.Conn, bool, error) {
 		_ = conn.Close()
-		return nil, wrapConnectionError(StageSOCKS5, errorWithContext(ctx, err))
+		return nil, false, wrapConnectionError(StageSOCKS5, errorWithContext(ctx, err))
 	}
 	_ = conn.SetDeadline(connectionDeadline(ctx, timeout))
 	methods := []byte{0}
-	if strings.TrimSpace(h.ProxyUsername) != "" || h.ProxyPassword != "" {
+	if strings.TrimSpace(ep.Username) != "" || ep.Password != "" {
 		methods = append(methods, 2)
 	}
 	if _, err = conn.Write(append([]byte{5, byte(len(methods))}, methods...)); err != nil {
 		return fail(err)
 	}
 	response := make([]byte, 2)
-	if _, err = io.ReadFull(conn, response); err != nil {
+	_, err = io.ReadFull(conn, response)
+	if ep.AllowHTTPFallback && ((err == nil && (response[0] == 'H' || response[0] == 'h')) || errors.Is(err, io.EOF)) {
+		stopCancelWatch()
+		_ = conn.Close()
+		httpConn, dialErr := dialer.DialContext(ctx, "tcp", proxyAddr)
+		if dialErr == nil {
+			configureTCPConnection(httpConn)
+			if tunneled, httpErr := negotiateHTTPConnect(ctx, httpConn, ep, target, timeout); httpErr == nil {
+				return tunneled, false, nil
+			}
+		}
+	}
+	if err != nil {
 		return fail(fmt.Errorf("读取 SOCKS5 代理认证协商响应失败: %w", err))
 	}
 	if response[0] != 5 || response[1] == 0xff {
 		return fail(fmt.Errorf("SOCKS5 代理认证协商失败"))
 	}
 	if response[1] == 2 {
-		user, password := []byte(h.ProxyUsername), []byte(h.ProxyPassword)
+		user, password := []byte(ep.Username), []byte(ep.Password)
 		if len(user) > 255 || len(password) > 255 {
 			return fail(fmt.Errorf("SOCKS5 代理用户名或密码过长"))
 		}
@@ -2075,7 +2114,7 @@ func dialSOCKS5Context(ctx context.Context, h Host, target string, timeout time.
 		return fail(err)
 	}
 	_ = conn.SetDeadline(time.Time{})
-	return conn, nil
+	return conn, false, nil
 }
 
 func configureTCPConnection(conn net.Conn) {
@@ -2083,6 +2122,9 @@ func configureTCPConnection(conn net.Conn) {
 }
 
 func configureTCPConnectionWithKeepAlive(conn net.Conn, keepAlivePeriod time.Duration) {
+	if pc, ok := conn.(*prefixedConn); ok {
+		conn = pc.Conn
+	}
 	tcp, ok := conn.(*net.TCPConn)
 	if !ok {
 		return
