@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -39,7 +40,96 @@ type SystemProxyInfo struct {
 	Endpoints []ProxyEndpoint `json:"-"`
 }
 
-var systemProxyProvider = readPlatformSystemProxy
+var (
+	systemProxyProvider = readPlatformSystemProxy
+	directTCPDialFunc   = dialDirectTCPContext
+
+	localProxyBypassMu    sync.Mutex
+	localProxyBypassCache = make(map[string]time.Time)
+)
+
+const localProxyBypassTTL = 2 * time.Minute
+
+func canFallbackLocalProxyToDirect(h Host, target string) bool {
+	if !h.ProxyEnabled || h.JumpDial != nil {
+		return false
+	}
+	if !isLoopbackProxyHost(h.ProxyHost) {
+		return false
+	}
+	if strings.TrimSpace(h.ProxyUsername) != "" || h.ProxyPassword != "" {
+		return false
+	}
+	host := strings.TrimSpace(target)
+	if splitHost, _, err := net.SplitHostPort(target); err == nil {
+		host = strings.TrimSpace(splitHost)
+	}
+	if host == "" || isLoopbackProxyHost(host) {
+		return false
+	}
+	// RFC 5737 TEST-NET 文档保留地址仅用于离线单元测试模拟，不触发真实网卡直连回退
+	if ip := net.ParseIP(host); ip != nil {
+		if ip4 := ip.To4(); ip4 != nil {
+			if (ip4[0] == 192 && ip4[1] == 0 && ip4[2] == 2) ||
+				(ip4[0] == 198 && ip4[1] == 51 && ip4[2] == 100) ||
+				(ip4[0] == 203 && ip4[1] == 0 && ip4[2] == 113) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func localProxyBypassCacheKey(h Host, target string) string {
+	return fmt.Sprintf("%s|%s:%d|%s",
+		strings.ToLower(strings.TrimSpace(target)),
+		strings.ToLower(strings.TrimSpace(h.ProxyHost)),
+		h.ProxyPort,
+		effectiveSystemProxyKey(h),
+	)
+}
+
+func isCachedLocalProxyBypass(h Host, target string) bool {
+	key := localProxyBypassCacheKey(h, target)
+	localProxyBypassMu.Lock()
+	defer localProxyBypassMu.Unlock()
+	exp, ok := localProxyBypassCache[key]
+	if !ok {
+		return false
+	}
+	if time.Now().After(exp) {
+		delete(localProxyBypassCache, key)
+		return false
+	}
+	return true
+}
+
+func markLocalProxyBypass(h Host, target string) {
+	key := localProxyBypassCacheKey(h, target)
+	localProxyBypassMu.Lock()
+	localProxyBypassCache[key] = time.Now().Add(localProxyBypassTTL)
+	localProxyBypassMu.Unlock()
+}
+
+func clearLocalProxyBypass(h Host, target string) {
+	key := localProxyBypassCacheKey(h, target)
+	localProxyBypassMu.Lock()
+	delete(localProxyBypassCache, key)
+	localProxyBypassMu.Unlock()
+}
+
+func isPreBannerProxyDropError(err error, stage ConnectionStage, received string) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	if stage != StageDNS && stage != StageTCP && stage != StageSOCKS5 && stage != StageSSHHandshake {
+		return false
+	}
+	if strings.TrimSpace(received) != "" {
+		return false
+	}
+	return true
+}
 
 func ReadSystemProxy() SystemProxyInfo {
 	return systemProxyProvider()

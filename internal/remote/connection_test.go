@@ -598,6 +598,87 @@ func TestTUNDetectionHelpersAndDiagnosticMessage(t *testing.T) {
 	}
 }
 
+func TestLocalProxyEOFFallsBackToDirectSSHAndCachesBypass(t *testing.T) {
+	prevSys := systemProxyProvider
+	systemProxyProvider = func() SystemProxyInfo { return SystemProxyInfo{} }
+	t.Cleanup(func() { systemProxyProvider = prevSys })
+
+	server := startSSHTestServer(t, &ssh.ServerConfig{
+		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+			if c.User() == "root" && string(pass) == "secret" {
+				return nil, nil
+			}
+			return nil, errors.New("denied")
+		},
+	}, nil)
+
+	// 模拟本地代理：SOCKS5 握手成功，但出口封禁 22 端口或自连回环导致立即 EOF
+	proxyListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxyListener.Close()
+	var proxyHits atomic.Int32
+	go func() {
+		for {
+			c, acceptErr := proxyListener.Accept()
+			if acceptErr != nil {
+				return
+			}
+			proxyHits.Add(1)
+			go func(conn net.Conn) {
+				defer conn.Close()
+				var h2 [2]byte
+				if _, e := io.ReadFull(conn, h2[:]); e != nil {
+					return
+				}
+				methods := make([]byte, int(h2[1]))
+				_, _ = io.ReadFull(conn, methods)
+				_, _ = conn.Write([]byte{5, 0})
+				req := make([]byte, 10)
+				_, _ = io.ReadFull(conn, req)
+				_, _ = conn.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 22})
+				// 不返回任何 SSH Banner，直接关闭连接触发 EOF
+			}(c)
+		}
+	}()
+
+	prevDirect := directTCPDialFunc
+	directTCPDialFunc = func(ctx context.Context, _ string, timeout time.Duration) (net.Conn, error) {
+		d := net.Dialer{Timeout: timeout}
+		return d.DialContext(ctx, "tcp", net.JoinHostPort(server.address, strconv.Itoa(server.port)))
+	}
+	t.Cleanup(func() { directTCPDialFunc = prevDirect })
+
+	proxyPort := proxyListener.Addr().(*net.TCPAddr).Port
+	host := Host{
+		Address:      "45.202.248.248",
+		Port:         22,
+		Username:     "root",
+		Password:     "secret",
+		HostKey:      server.fingerprint,
+		ProxyEnabled: true,
+		ProxyHost:    "127.0.0.1",
+		ProxyPort:    proxyPort,
+		Timeout:      5,
+	}
+	clearLocalProxyBypass(host, "45.202.248.248:22")
+	t.Cleanup(func() { clearLocalProxyBypass(host, "45.202.248.248:22") })
+
+	client, err := DialContext(context.Background(), host)
+	if err != nil {
+		t.Fatalf("本地代理 EOF 后应自动无缝切换直连成功，实际失败: %v", err)
+	}
+	_ = client.Close()
+
+	if proxyHits.Load() != 1 {
+		t.Fatalf("代理尝试次数 = %d，期望 1", proxyHits.Load())
+	}
+	if !isCachedLocalProxyBypass(host, "45.202.248.248:22") {
+		t.Fatal("直连回退成功后应短期缓存免等待直连状态")
+	}
+}
+
 func TestHostKeyConfirmationAndSaveTiming(t *testing.T) {
 	t.Run("未确认时拒绝", func(t *testing.T) {
 		var authenticated atomic.Int32
