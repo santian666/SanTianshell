@@ -1154,9 +1154,9 @@ html.ui-scaled .security-settings,html.ui-scaled .about-grid article:last-child{
 
 /* 主机筛选与临时快速主机操作。 */
 .host-page-head>div:last-child{flex-wrap:wrap;justify-content:flex-end}
-.host-page-tools{grid-template-columns:minmax(200px,1fr) 64px 142px 102px 145px 132px 88px}
+.host-page-tools{grid-template-columns:minmax(180px,1fr) 64px 180px 108px 145px 132px 88px}
 #recentFilter.active{color:#1677ff;background:#edf6ff;border-color:#9cc7fa}
-.host-page-body .host-table-head,.host-page-body .host-row{grid-template-columns:28px 100px 140px 48px 64px 58px 78px minmax(160px,1fr) 202px}
+.host-page-body .host-table-head,.host-page-body .host-row{grid-template-columns:28px 100px 140px 48px 64px 82px 78px minmax(150px,1fr) 202px}
 .host-page-body .host-row-actions{justify-content:flex-start}
 .host-page-body .host-row-actions button{width:52px;padding:0 5px}
 .host-page-body .host-row-actions .starHost{width:28px;padding:0;color:#8a94a3;font-size:18px;line-height:1}
