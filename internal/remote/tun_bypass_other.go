@@ -2,12 +2,20 @@
 
 package remote
 
-import "syscall"
+import (
+	"errors"
+	"net"
+	"syscall"
+)
 
 func bindIPv4InterfaceControl(_ int) func(network, address string, c syscall.RawConn) error {
 	return nil
 }
 
-func detectPlatformTUNState() (bool, int, map[int]string) {
-	return false, 0, nil
+func isPlatformSocketPermissionBlocked(err error) bool {
+	return errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM)
+}
+
+func detectPlatformTUNState() (bool, int, net.IP, map[int]string) {
+	return false, 0, nil, nil
 }

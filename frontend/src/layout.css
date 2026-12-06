@@ -2633,7 +2633,39 @@ html.ui-scaled .security-settings,html.ui-scaled .about-grid article:last-child{
   transition: width 0.15s ease;
 }
 
-
-
-
+.host-protocol-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.host-route-tag {
+  display: inline-block;
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-style: normal;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.host-route-tag.proxy {
+  color: #1d4ed8;
+  background: #dbeafe;
+  border: 1px solid #93c5fd;
+}
+.host-route-tag.jump {
+  color: #7e22ce;
+  background: #f3e8ff;
+  border: 1px solid #d8b4fe;
+}
+:root[data-theme="dark"] .host-page-body .host-route-tag.proxy {
+  color: #93c5fd;
+  background: #172554;
+  border-color: #1d4ed8;
+}
+:root[data-theme="dark"] .host-page-body .host-route-tag.jump {
+  color: #d8b4fe;
+  background: #3b0764;
+  border-color: #7e22ce;
+}
 

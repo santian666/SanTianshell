@@ -591,10 +591,33 @@ func TestTUNDetectionHelpersAndDiagnosticMessage(t *testing.T) {
 	if !IsProxyTUNCarrierIP(net.ParseIP("172.19.0.1")) {
 		t.Fatal("应识别 172.19.0.0/16 代理 TUN 地址")
 	}
+	if !isLikelyProxyTUNInterfaceName("SanTian") || !isLikelyProxyTUNInterfaceName("Wintun Userspace Tunnel") {
+		t.Fatal("应识别 SanTian 与 Wintun 代理虚拟网卡")
+	}
+	if isLikelyProxyTUNInterfaceName("Tailscale") || isLikelyProxyTUNInterfaceName("WireGuard Tunnel") {
+		t.Fatal("不应误判正规组网 VPN 网卡")
+	}
+	bypassDialer := newPhysicalBypassDialer(3*time.Second, 12, net.ParseIP("192.168.1.50"))
+	tcpLocal, ok := bypassDialer.LocalAddr.(*net.TCPAddr)
+	if !ok || !tcpLocal.IP.Equal(net.ParseIP("192.168.1.50")) {
+		t.Fatalf("物理网卡绕过拨号器必须绑定物理源 IP，实际 LocalAddr=%v", bypassDialer.LocalAddr)
+	}
+
 	tunAddr := &net.TCPAddr{IP: net.ParseIP("172.19.0.1"), Port: 16891}
-	explained := explainTUNSSHHandshakeError("203.0.113.10:22", tunAddr, fmt.Errorf("ssh: handshake failed: %w", io.EOF))
+	explained := explainTUNSSHHandshakeError("203.0.113.10:22", tunAddr, false, fmt.Errorf("ssh: handshake failed: %w", io.EOF))
 	if !strings.Contains(explained.Error(), "TUN 虚拟网卡") || !errors.Is(explained, io.EOF) {
 		t.Fatalf("TUN 劫持诊断信息不符合预期: %v", explained)
+	}
+	if IsRetryableConnectionError(wrapConnectionError(StageSSHHandshake, explained)) {
+		t.Fatal("已确认 TUN 端口封禁的错误不应重复无意义重试")
+	}
+
+	wfpExplained := explainTUNSSHHandshakeError("45.202.248.248:22", tunAddr, true, fmt.Errorf("ssh: handshake failed: %w", io.EOF))
+	if !strings.Contains(wfpExplained.Error(), "防泄露熔断") || !errors.Is(wfpExplained, io.EOF) {
+		t.Fatalf("WFP+TUN 封禁诊断信息不符合预期: %v", wfpExplained)
+	}
+	if IsRetryableConnectionError(wrapConnectionError(StageSSHHandshake, wfpExplained)) {
+		t.Fatal("已确认 WFP+TUN 封禁的错误不应重复无意义重试")
 	}
 }
 

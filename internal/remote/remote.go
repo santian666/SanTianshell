@@ -316,6 +316,10 @@ func IsRetryableConnectionError(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return false
 	}
+	var blockedErr *ProxyPortBlockedError
+	if errors.As(err, &blockedErr) {
+		return false
+	}
 	var connectionErr *ConnectionError
 	if errors.As(err, &connectionErr) {
 		switch connectionErr.Stage {
@@ -358,19 +362,33 @@ type connectionProgress struct {
 
 type handshakeCaptureConn struct {
 	net.Conn
-	mu       sync.Mutex
-	received []byte
+	mu               sync.Mutex
+	received         []byte
+	firstByteTimeout time.Duration
+	gotFirstByte     bool
 }
 
 func (c *handshakeCaptureConn) Read(buffer []byte) (int, error) {
+	c.mu.Lock()
+	needShortDeadline := !c.gotFirstByte && c.firstByteTimeout > 0
+	shortTimeout := c.firstByteTimeout
+	c.mu.Unlock()
+	if needShortDeadline {
+		_ = c.Conn.SetReadDeadline(time.Now().Add(shortTimeout))
+	}
 	count, err := c.Conn.Read(buffer)
 	if count > 0 {
 		c.mu.Lock()
+		wasFirst := !c.gotFirstByte
+		c.gotFirstByte = true
 		remaining := 4096 - len(c.received)
 		if remaining > 0 {
 			c.received = append(c.received, buffer[:min(count, remaining)]...)
 		}
 		c.mu.Unlock()
+		if wasFirst && needShortDeadline {
+			_ = c.Conn.SetReadDeadline(time.Time{})
+		}
 	}
 	return count, err
 }
@@ -450,10 +468,14 @@ func Latency(h Host) (int64, error) {
 			}
 			clearLocalProxyBypass(h, address)
 		}
-		conn, err := dialSOCKS5(h, address, timeout)
+		proxyProbeTimeout := timeout
+		if allowDirectFallback {
+			proxyProbeTimeout = 2200 * time.Millisecond
+		}
+		conn, err := dialSOCKS5(h, address, proxyProbeTimeout)
 		if err == nil {
 			if h.Protocol == "" || strings.EqualFold(h.Protocol, "ssh") {
-				_ = conn.SetReadDeadline(time.Now().Add(timeout))
+				_ = conn.SetReadDeadline(time.Now().Add(proxyProbeTimeout))
 				if _, err = conn.Write([]byte(defaultSSHClientVersion + "\r\n")); err != nil {
 					err = fmt.Errorf("SOCKS5 隧道已建立，但无法向目标 SSH 服务发送延迟探测: %w", err)
 				} else if err = drainSSHBannerLine(conn); err != nil {
@@ -554,6 +576,7 @@ func (f *TCPForward) serve(h Host, target string) {
 			dialTimeout := time.Duration(max(h.Timeout, 12)) * time.Second
 			var proxy net.Conn
 			var err error
+			viaProxy := false
 			allowDirectFallback := canFallbackLocalProxyToDirect(h, target)
 			if allowDirectFallback && isCachedLocalProxyBypass(h, target) {
 				proxy, err = directTCPDialFunc(f.ctx, target, dialTimeout)
@@ -562,8 +585,14 @@ func (f *TCPForward) serve(h Host, target string) {
 				}
 			}
 			if proxy == nil {
-				proxy, err = dialSOCKS5Context(f.ctx, h, target, dialTimeout)
-				if err != nil && allowDirectFallback && f.ctx.Err() == nil {
+				proxyTimeout := dialTimeout
+				if allowDirectFallback {
+					proxyTimeout = minDuration(dialTimeout, 4*time.Second)
+				}
+				proxy, err = dialSOCKS5Context(f.ctx, h, target, proxyTimeout)
+				if err == nil {
+					viaProxy = true
+				} else if allowDirectFallback && f.ctx.Err() == nil {
 					if directConn, directErr := directTCPDialFunc(f.ctx, target, dialTimeout); directErr == nil {
 						markLocalProxyBypass(h, target)
 						proxy = directConn
@@ -589,12 +618,17 @@ func (f *TCPForward) serve(h Host, target string) {
 			defer local.Close()
 			defer proxy.Close()
 			defer f.untrack(proxy)
+			startedAt := time.Now()
+			var remoteBytes atomic.Int64
 			var pairClosing atomic.Bool
 			var wg sync.WaitGroup
 			wg.Add(2)
-			go f.copyStream(&wg, proxy, local, &pairClosing, "客户端到 SOCKS5 代理")
-			go f.copyStream(&wg, local, proxy, &pairClosing, "SOCKS5 代理到客户端")
+			go f.copyStreamCounted(&wg, proxy, local, &pairClosing, nil, "客户端到 SOCKS5 代理")
+			go f.copyStreamCounted(&wg, local, proxy, &pairClosing, &remoteBytes, "SOCKS5 代理到客户端")
 			wg.Wait()
+			if viaProxy && allowDirectFallback && remoteBytes.Load() == 0 && time.Since(startedAt) < 5*time.Second && f.ctx.Err() == nil {
+				markLocalProxyBypass(h, target)
+			}
 		}(local)
 	}
 }
@@ -612,10 +646,17 @@ func (f *TCPForward) copy(wg *sync.WaitGroup, destination io.Writer, source io.R
 }
 
 func (f *TCPForward) copyStream(wg *sync.WaitGroup, destination io.Writer, source io.Reader, pairClosing *atomic.Bool, direction string) {
+	f.copyStreamCounted(wg, destination, source, pairClosing, nil, direction)
+}
+
+func (f *TCPForward) copyStreamCounted(wg *sync.WaitGroup, destination io.Writer, source io.Reader, pairClosing *atomic.Bool, byteCounter *atomic.Int64, direction string) {
 	defer wg.Done()
 	bufPtr := tcpForwardBufferPool.Get().(*[]byte)
 	defer tcpForwardBufferPool.Put(bufPtr)
-	_, err := io.CopyBuffer(destination, source, *bufPtr)
+	copied, err := io.CopyBuffer(destination, source, *bufPtr)
+	if byteCounter != nil && copied > 0 {
+		byteCounter.Add(copied)
+	}
 	alreadyClosing := false
 	if pairClosing != nil {
 		alreadyClosing = pairClosing.Swap(true)
@@ -1816,9 +1857,14 @@ func DialContext(ctx context.Context, h Host) (*ssh.Client, error) {
 	connectionTimeout := time.Duration(timeout) * time.Second
 	allowDirectFallback := canFallbackLocalProxyToDirect(h, address)
 
-	var lastLocalAddr net.Addr
-	runHandshakeOnConn := func(rawConn net.Conn, viaProxy bool) (net.Conn, ssh.Conn, <-chan ssh.NewChannel, <-chan *ssh.Request, string, bool, error) {
+	var (
+		lastLocalAddr         net.Addr
+		lastBypassPermBlocked bool
+		bothPathsBlocked      bool
+	)
+	runHandshakeOnConn := func(rawConn net.Conn, viaProxy bool, preBannerTimeout time.Duration) (net.Conn, ssh.Conn, <-chan ssh.NewChannel, <-chan *ssh.Request, string, bool, error) {
 		lastLocalAddr = rawConn.LocalAddr()
+		lastBypassPermBlocked = isBypassPermissionBlockedConn(rawConn)
 		configureTCPConnection(rawConn)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			_ = rawConn.Close()
@@ -1833,7 +1879,7 @@ func DialContext(ctx context.Context, h Host) (*ssh.Client, error) {
 		watchdog := newHandshakeWatchdog(ctx, rawConn, connectionTimeout)
 		pauseForPrompt = watchdog.pause
 		progress.report(StageSSHHandshake)
-		handshakeConn := &handshakeCaptureConn{Conn: rawConn}
+		handshakeConn := &handshakeCaptureConn{Conn: rawConn, firstByteTimeout: preBannerTimeout}
 		sc, chs, reqs, hsErr := ssh.NewClientConn(handshakeConn, address, config)
 		watchdog.stop()
 		stopCancelWatch()
@@ -1850,13 +1896,13 @@ func DialContext(ctx context.Context, h Host) (*ssh.Client, error) {
 	}
 
 	var (
-		conn       net.Conn
-		sshConn    ssh.Conn
-		channels   <-chan ssh.NewChannel
-		requests   <-chan *ssh.Request
-		received   string
-		usedProxy  bool
-		err        error
+		conn      net.Conn
+		sshConn   ssh.Conn
+		channels  <-chan ssh.NewChannel
+		requests  <-chan *ssh.Request
+		received  string
+		usedProxy bool
+		err       error
 	)
 
 	switch {
@@ -1871,7 +1917,7 @@ func DialContext(ctx context.Context, h Host) (*ssh.Client, error) {
 			progress.report(StageJumpHost)
 			return nil, wrapConnectionError(StageJumpHost, errorWithContext(ctx, dialErr))
 		}
-		conn, sshConn, channels, requests, received, usedProxy, err = runHandshakeOnConn(rawConn, false)
+		conn, sshConn, channels, requests, received, usedProxy, err = runHandshakeOnConn(rawConn, false, 0)
 
 	case h.ProxyEnabled:
 		// 若该目标刚触发过本地代理 22 端口阻断/回环并验证直连可用，优先直连秒开
@@ -1879,7 +1925,7 @@ func DialContext(ctx context.Context, h Host) (*ssh.Client, error) {
 			progress.report(StageDNS)
 			progress.report(StageTCP)
 			if directConn, directErr := directTCPDialFunc(ctx, address, connectionTimeout); directErr == nil {
-				conn, sshConn, channels, requests, received, usedProxy, err = runHandshakeOnConn(directConn, false)
+				conn, sshConn, channels, requests, received, usedProxy, err = runHandshakeOnConn(directConn, false, 0)
 				if err == nil {
 					break
 				}
@@ -1887,13 +1933,22 @@ func DialContext(ctx context.Context, h Host) (*ssh.Client, error) {
 			clearLocalProxyBypass(h, address)
 		}
 
-		rawConn, proxyDialErr := dialSOCKS5Context(ctx, h, address, connectionTimeout)
+		proxyDialTimeout := connectionTimeout
+		preBannerTimeout := time.Duration(0)
+		if allowDirectFallback {
+			proxyDialTimeout = minDuration(connectionTimeout, 4*time.Second)
+			preBannerTimeout = minDuration(connectionTimeout, 4*time.Second)
+		}
+		rawConn, proxyDialErr := dialSOCKS5Context(ctx, h, address, proxyDialTimeout)
 		if proxyDialErr != nil {
 			if allowDirectFallback && ctx.Err() == nil {
 				if directConn, directErr := directTCPDialFunc(ctx, address, connectionTimeout); directErr == nil {
-					conn, sshConn, channels, requests, received, usedProxy, err = runHandshakeOnConn(directConn, false)
+					conn, sshConn, channels, requests, received, usedProxy, err = runHandshakeOnConn(directConn, false, 0)
 					if err == nil {
 						markLocalProxyBypass(h, address)
+						break
+					}
+					if lastBypassPermBlocked || currentStage == StageHostKey || currentStage == StageAuthentication {
 						break
 					}
 				}
@@ -1901,18 +1956,27 @@ func DialContext(ctx context.Context, h Host) (*ssh.Client, error) {
 			return nil, proxyDialErr
 		}
 
-		conn, sshConn, channels, requests, received, usedProxy, err = runHandshakeOnConn(rawConn, true)
+		conn, sshConn, channels, requests, received, usedProxy, err = runHandshakeOnConn(rawConn, true, preBannerTimeout)
 		if err != nil && allowDirectFallback && ctx.Err() == nil && isPreBannerProxyDropError(err, currentStage, received) {
 			// 本地代理节点封禁了 22 端口或连接到了当前代理节点 VPS 自身导致 EOF，自动无缝切换本机物理直连
-			if directConn, directErr := directTCPDialFunc(ctx, address, connectionTimeout); directErr == nil {
-				directRaw, dSc, dChs, dReqs, dRecv, dViaProxy, dHsErr := runHandshakeOnConn(directConn, false)
+			directConn, directErr := directTCPDialFunc(ctx, address, connectionTimeout)
+			if directErr == nil {
+				directRaw, dSc, dChs, dReqs, dRecv, dViaProxy, dHsErr := runHandshakeOnConn(directConn, false, 0)
 				if dHsErr == nil {
 					markLocalProxyBypass(h, address)
 					conn, sshConn, channels, requests, received, usedProxy, err = directRaw, dSc, dChs, dReqs, dRecv, dViaProxy, nil
-				} else if currentStage == StageHostKey || currentStage == StageAuthentication {
-					// 直连已成功到达真实服务器指纹/认证阶段，采纳直连阶段的精确错误
+				} else if lastBypassPermBlocked || currentStage == StageHostKey || currentStage == StageAuthentication {
+					// 物理网卡被 WFP 内核防泄露拦截或直连已到达真实服务器指纹/认证阶段，采纳直连阶段的精确状态
 					received, usedProxy, err = dRecv, dViaProxy, dHsErr
+				} else {
+					bothPathsBlocked = true
+					usedProxy = true
 				}
+			} else if isPlatformSocketPermissionBlocked(directErr) {
+				lastBypassPermBlocked = true
+				usedProxy = false
+			} else {
+				bothPathsBlocked = true
 			}
 		}
 
@@ -1925,15 +1989,18 @@ func DialContext(ctx context.Context, h Host) (*ssh.Client, error) {
 			progress.report(stage)
 			return nil, wrapConnectionError(stage, errorWithContext(ctx, dialErr))
 		}
-		conn, sshConn, channels, requests, received, usedProxy, err = runHandshakeOnConn(rawConn, false)
+		conn, sshConn, channels, requests, received, usedProxy, err = runHandshakeOnConn(rawConn, false, 0)
 	}
 
 	if err != nil {
 		err = explainSSHHandshakeRejection(address, received, err, usedProxy)
 		if usedProxy && currentStage == StageSSHHandshake && !strings.Contains(strings.ToLower(received), "exceeded maxstartups") {
 			err = explainProxySSHHandshakeError(address, err)
-		} else if !usedProxy && lastLocalAddr != nil && currentStage == StageSSHHandshake && !strings.Contains(strings.ToLower(received), "exceeded maxstartups") {
-			err = explainTUNSSHHandshakeError(address, lastLocalAddr, err)
+			if bothPathsBlocked {
+				err = &ProxyPortBlockedError{Message: err.Error(), Err: err}
+			}
+		} else if !usedProxy && (lastLocalAddr != nil || lastBypassPermBlocked) && currentStage == StageSSHHandshake && !strings.Contains(strings.ToLower(received), "exceeded maxstartups") {
+			err = explainTUNSSHHandshakeError(address, lastLocalAddr, lastBypassPermBlocked, err)
 		}
 		var rejectedErr *PasswordRejectedError
 		if currentStage == StageAuthentication && (h.AuthType == "" || h.AuthType == "password") && h.Password != "" &&
@@ -2275,8 +2342,16 @@ func configureTCPConnection(conn net.Conn) {
 }
 
 func configureTCPConnectionWithKeepAlive(conn net.Conn, keepAlivePeriod time.Duration) {
-	if pc, ok := conn.(*prefixedConn); ok {
-		conn = pc.Conn
+	for {
+		switch wrapped := conn.(type) {
+		case *prefixedConn:
+			conn = wrapped.Conn
+			continue
+		case *tunFallbackConn:
+			conn = wrapped.Conn
+			continue
+		}
+		break
 	}
 	tcp, ok := conn.(*net.TCPConn)
 	if !ok {

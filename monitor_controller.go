@@ -52,27 +52,11 @@ func (a *App) CheckHostRTT(id string) (int64, error) {
 	return probeHostListLatency(h, false, 3)
 }
 
-func probeHostListLatency(h remote.Host, allowCache bool, directAttempts int) (int64, error) {
+func probeHostListLatency(h remote.Host, _ bool, directAttempts int) (int64, error) {
 	if h.ProxyEnabled || h.JumpDial != nil {
-		if supportsLocalProxyQuickLatency(h) {
-			if sys := remote.ReadSystemProxy(); !sys.Enabled || sys.Port == 20808 {
-				if latency, err := localProxyQuickLatency(allowCache); err == nil {
-					return latency, nil
-				}
-			}
-		}
 		return remote.Latency(h)
 	}
-	return bestLatency(directAttempts, func() (int64, error) { return hostListLatency(h, allowCache) })
-}
-
-func hostListLatency(h remote.Host, allowCache bool) (int64, error) {
-	if supportsLocalProxyQuickLatency(h) {
-		if latency, err := localProxyQuickLatency(allowCache); err == nil {
-			return latency, nil
-		}
-	}
-	return remote.Latency(h)
+	return bestLatency(directAttempts, func() (int64, error) { return remote.Latency(h) })
 }
 
 func supportsLocalProxyQuickLatency(h remote.Host) bool {
@@ -93,7 +77,7 @@ func supportsLocalProxyQuickLatency(h remote.Host) bool {
 func localProxyQuickLatency(allowCache bool) (int64, error) {
 	localProxyLatencyCache.Lock()
 	defer localProxyLatencyCache.Unlock()
-	client := &http.Client{Timeout: 7 * time.Second}
+	client := &http.Client{Timeout: 2500 * time.Millisecond}
 	var proxies struct {
 		Proxies map[string]struct {
 			Now string `json:"now"`

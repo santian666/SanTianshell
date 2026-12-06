@@ -16,6 +16,7 @@ type tunRouteSnapshot struct {
 	checkedAt       time.Time
 	hasProxyTUN     bool
 	physicalIfIndex int
+	physicalLocalIP net.IP
 	tunIfIndexes    map[int]string
 }
 
@@ -27,25 +28,26 @@ var (
 
 const tunRouteCacheTTL = 3 * time.Second
 
-func currentTUNState() (hasTUN bool, physicalIfIndex int, tunIfs map[int]string) {
+func currentTUNState() (hasTUN bool, physicalIfIndex int, physicalLocalIP net.IP, tunIfs map[int]string) {
 	tunRouteCacheMu.Lock()
 	defer tunRouteCacheMu.Unlock()
 	if !tunRouteCache.checkedAt.IsZero() && time.Since(tunRouteCache.checkedAt) < tunRouteCacheTTL {
-		return tunRouteCache.hasProxyTUN, tunRouteCache.physicalIfIndex, tunRouteCache.tunIfIndexes
+		return tunRouteCache.hasProxyTUN, tunRouteCache.physicalIfIndex, tunRouteCache.physicalLocalIP, tunRouteCache.tunIfIndexes
 	}
-	has, physIdx, ifs := tunDetectorFunc()
+	has, physIdx, physIP, ifs := tunDetectorFunc()
 	tunRouteCache = tunRouteSnapshot{
 		checkedAt:       time.Now(),
 		hasProxyTUN:     has,
 		physicalIfIndex: physIdx,
+		physicalLocalIP: physIP,
 		tunIfIndexes:    ifs,
 	}
-	return has, physIdx, ifs
+	return has, physIdx, physIP, ifs
 }
 
-// HasActiveProxyTUN 检测本机是否存在活跃的代理 TUN 虚拟网卡（如 Clash / Mihomo / Sing-box TUN）。
+// HasActiveProxyTUN 检测本机是否存在活跃的代理 TUN 虚拟网卡（如 SanTian / Clash / Mihomo / Sing-box TUN）。
 func HasActiveProxyTUN() bool {
-	has, _, _ := currentTUNState()
+	has, _, _, _ := currentTUNState()
 	return has
 }
 
@@ -88,18 +90,28 @@ func isPublicRoutableIPv4(ip net.IP) bool {
 	return true
 }
 
-func isLikelyProxyTUNInterfaceName(name string) bool {
+func isTrustedMeshOrCorporateVPN(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
 	if lower == "" {
 		return false
 	}
-	// 排除正规组网 VPN 网卡，避免误绕过内网组网流量
-	for _, vpnKeyword := range []string{"tailscale", "zerotier", "wireguard", "openvpn", "radmin", "hamachi"} {
+	for _, vpnKeyword := range []string{"tailscale", "zerotier", "wireguard", "openvpn", "radmin", "hamachi", "anyconnect", "fortinet", "globalprotect"} {
 		if strings.Contains(lower, vpnKeyword) {
-			return false
+			return true
 		}
 	}
-	for _, kw := range []string{"mihomo", "clash", "sing-box", "singbox", "nekoray", "nekobox", "flclash", "v2ray", "xray", "wintun", "meta"} {
+	return false
+}
+
+func isLikelyProxyTUNInterfaceName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" || isTrustedMeshOrCorporateVPN(lower) {
+		return false
+	}
+	for _, kw := range []string{
+		"santian", "mihomo", "clash", "sing-box", "singbox", "sing-tun",
+		"nekoray", "nekobox", "flclash", "v2ray", "xray", "wintun", "tun2socks", "meta",
+	} {
 		if strings.Contains(lower, kw) {
 			return true
 		}
@@ -109,10 +121,47 @@ func isLikelyProxyTUNInterfaceName(name string) bool {
 
 func isVirtualNonPhysicalInterfaceName(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
-	for _, kw := range []string{"vmware", "vbox", "virtualbox", "vethernet", "hyper-v", "wsl", "docker", "loopback", "npcap", "bluetooth"} {
+	for _, kw := range []string{"vmware", "vbox", "virtualbox", "vethernet", "hyper-v", "wsl", "docker", "loopback", "npcap", "bluetooth", "tap-windows"} {
 		if strings.Contains(lower, kw) {
 			return true
 		}
+	}
+	return false
+}
+
+func newPhysicalBypassDialer(timeout time.Duration, physIfIndex int, physLocalIP net.IP) net.Dialer {
+	d := net.Dialer{Timeout: timeout}
+	if ip4 := physLocalIP.To4(); ip4 != nil {
+		d.LocalAddr = &net.TCPAddr{IP: ip4}
+	}
+	if physIfIndex > 0 {
+		d.Control = bindIPv4InterfaceControl(physIfIndex)
+	}
+	return d
+}
+
+// ProxyPortBlockedError 表示代理出口或 TUN+WFP 内核防泄露确定性拦截了目标端口，避免无意义重复重连。
+type ProxyPortBlockedError struct {
+	Message string
+	Err     error
+}
+
+func (e *ProxyPortBlockedError) Error() string {
+	return e.Message
+}
+
+func (e *ProxyPortBlockedError) Unwrap() error {
+	return e.Err
+}
+
+type tunFallbackConn struct {
+	net.Conn
+	bypassPermissionBlocked bool
+}
+
+func isBypassPermissionBlockedConn(conn net.Conn) bool {
+	if tfc, ok := conn.(*tunFallbackConn); ok {
+		return tfc.bypassPermissionBlocked
 	}
 	return false
 }
@@ -130,7 +179,7 @@ func ResolveRealHostIP(ctx context.Context, host string, preferCleanDNS bool) (n
 		ctx = context.Background()
 	}
 
-	hasTUN, physIfIndex, _ := currentTUNState()
+	hasTUN, physIfIndex, physLocalIP, _ := currentTUNState()
 	if !preferCleanDNS && !hasTUN {
 		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, trimmed)
 		if err != nil || len(addrs) == 0 {
@@ -152,17 +201,14 @@ func ResolveRealHostIP(ctx context.Context, host string, preferCleanDNS bool) (n
 		}
 	}
 
-	// 回退通过公共 TCP DNS（绑定物理出口网卡绕过 Fake-IP 劫持）获取真实公网地址
-	for _, dnsServer := range []string{"223.5.5.5:53", "1.1.1.1:53"} {
-		dnsCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	// 回退通过公共 TCP DNS（绑定物理出口网卡源地址与接口索引绕过 Fake-IP 劫持）获取真实公网地址
+	for _, dnsServer := range []string{"223.5.5.5:53", "119.29.29.29:53", "1.1.1.1:53"} {
+		dnsCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		resolver := &net.Resolver{
 			PreferGo: true,
 			Dial: func(dCtx context.Context, _, _ string) (net.Conn, error) {
-				d := net.Dialer{Timeout: 2 * time.Second}
-				if physIfIndex > 0 {
-					d.Control = bindIPv4InterfaceControl(physIfIndex)
-				}
-				return d.DialContext(dCtx, "tcp", dnsServer)
+				d := newPhysicalBypassDialer(1800*time.Millisecond, physIfIndex, physLocalIP)
+				return d.DialContext(dCtx, "tcp4", dnsServer)
 			},
 		}
 		addrs, err := resolver.LookupIPAddr(dnsCtx, trimmed)
@@ -188,8 +234,8 @@ func ResolveRealHostIP(ctx context.Context, host string, preferCleanDNS bool) (n
 
 // ShouldBypassTUNForTarget 判断当前直连目标是否应通过物理网卡绕过本地代理 TUN 虚拟网卡。
 func ShouldBypassTUNForTarget(host string) bool {
-	hasTUN, physIfIndex, _ := currentTUNState()
-	if !hasTUN || physIfIndex <= 0 {
+	hasTUN, physIfIndex, physLocalIP, _ := currentTUNState()
+	if !hasTUN || (physIfIndex <= 0 && physLocalIP == nil) {
 		return false
 	}
 	trimmed := strings.TrimSpace(host)
@@ -212,8 +258,9 @@ func dialDirectTCPContext(ctx context.Context, address string, timeout time.Dura
 		return dialer.DialContext(ctx, "tcp", address)
 	}
 
-	hasTUN, physIfIndex, _ := currentTUNState()
-	if hasTUN && physIfIndex > 0 {
+	var bypassPermBlocked bool
+	hasTUN, physIfIndex, physLocalIP, _ := currentTUNState()
+	if hasTUN && (physIfIndex > 0 || physLocalIP != nil) {
 		var targetIP net.IP
 		if parsed := net.ParseIP(strings.TrimSpace(host)); parsed != nil {
 			targetIP = parsed
@@ -226,19 +273,27 @@ func dialDirectTCPContext(ctx context.Context, address string, timeout time.Dura
 			}
 		}
 		if targetIP != nil && isPublicRoutableIPv4(targetIP) {
-			bypassDialer := net.Dialer{
-				Timeout: timeout,
-				Control: bindIPv4InterfaceControl(physIfIndex),
-			}
-			realTarget := net.JoinHostPort(targetIP.String(), portText)
-			if conn, err := bypassDialer.DialContext(ctx, "tcp", realTarget); err == nil {
+			bypassDialer := newPhysicalBypassDialer(timeout, physIfIndex, physLocalIP)
+			realTarget := net.JoinHostPort(targetIP.To4().String(), portText)
+			conn, bypassErr := bypassDialer.DialContext(ctx, "tcp4", realTarget)
+			if bypassErr == nil {
 				return conn, nil
+			}
+			if isPlatformSocketPermissionBlocked(bypassErr) {
+				bypassPermBlocked = true
 			}
 		}
 	}
 
 	dialer := net.Dialer{Timeout: timeout}
-	return dialer.DialContext(ctx, "tcp", address)
+	conn, err := dialer.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	if bypassPermBlocked {
+		return &tunFallbackConn{Conn: conn, bypassPermissionBlocked: true}, nil
+	}
+	return conn, nil
 }
 
 func minDuration(a, b time.Duration) time.Duration {
@@ -345,13 +400,23 @@ func (f *TCPForward) copyBypassStream(wg *sync.WaitGroup, dst io.Writer, src io.
 	}
 }
 
-func explainTUNSSHHandshakeError(address string, localAddr net.Addr, err error) error {
+func explainTUNSSHHandshakeError(address string, localAddr net.Addr, bypassPermBlocked bool, err error) error {
 	if err == nil {
 		return nil
 	}
 	msg := strings.ToLower(err.Error())
 	if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) && !strings.Contains(msg, "handshake failed: eof") && !strings.Contains(msg, "forcibly closed") {
 		return err
+	}
+	hostOnly := address
+	if h, _, splitErr := net.SplitHostPort(address); splitErr == nil {
+		hostOnly = h
+	}
+	if bypassPermBlocked {
+		return &ProxyPortBlockedError{
+			Message: fmt.Sprintf("检测到本机代理软件同时开启了「TUN 虚拟网卡」与「内核防泄露熔断 (WFP)」，内核防火墙禁止其他程序走物理网卡直连，同时当前代理节点服务端主动封禁了 SSH 端口 (%s) 导致握手断开（EOF）。解决方法（任选其一）：1. 将代理软件切换为「系统代理」模式（关闭 TUN）即可自动直连；2. 在代理软件设置中关闭「防泄露熔断」；3. 在代理软件「自定义直连」中添加目标服务器 IP (%s)；原始错误: %v", address, hostOnly, err),
+			Err:     err,
+		}
 	}
 	var localIP net.IP
 	if tcpAddr, ok := localAddr.(*net.TCPAddr); ok {
@@ -362,7 +427,10 @@ func explainTUNSSHHandshakeError(address string, localAddr net.Addr, err error) 
 		}
 	}
 	if localIP != nil && IsProxyTUNCarrierIP(localIP) {
-		return fmt.Errorf("检测到连接被本机代理 TUN 虚拟网卡 (%s) 接管并在 SSH 握手前断开 (%s)，通常由于代理节点封禁了 22 端口或产生节点自连回环；建议切换至系统代理模式或在软件顶部切换代理策略；原始错误: %w", localIP.String(), strconv.Quote(address), err)
+		return &ProxyPortBlockedError{
+			Message: fmt.Sprintf("检测到连接被本机代理 TUN 虚拟网卡 (%s) 接管并在 SSH 握手前断开 (%s)，通常由于代理节点服务端封禁了 22 端口或产生节点自连回环；建议：1. 将代理软件切换为「系统代理」模式；2. 或在代理软件「自定义直连」中添加目标服务器 IP (%s)；原始错误: %v", localIP.String(), strconv.Quote(address), hostOnly, err),
+			Err:     err,
+		}
 	}
 	return err
 }
