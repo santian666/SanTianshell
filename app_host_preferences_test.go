@@ -516,6 +516,54 @@ func TestSaveHostAddsTypedGroupToExistingGroups(t *testing.T) {
 	if settings.Hosts[0].Group != "中转" {
 		t.Fatalf("主机分组未去除首尾空格: %q", settings.Hosts[0].Group)
 	}
+	if slices.Contains(settings.Groups, "生产") {
+		t.Fatalf("没有任何主机的空分组应自动清理: %#v", settings.Groups)
+	}
+}
+
+func TestAutoPruneEmptyGroupOnHostMoveOrDelete(t *testing.T) {
+	store := &memorySettingsStore{}
+	app := &App{
+		store:       store,
+		unlocked:    true,
+		connections: remote.NewConnectionManager(),
+		portForwards: map[string]*appPortForward{},
+		temporaryHosts: map[string]remote.Host{},
+		settings: Settings{
+			Groups: []string{"FinalShell", "Singbox"},
+			Hosts: []remote.Host{
+				{ID: "h-fs", Name: "FS-1", Address: "192.0.2.1", Username: "root", Group: "FinalShell"},
+				{ID: "h-sb", Name: "SB-1", Address: "192.0.2.2", Username: "root", Group: "Singbox"},
+			},
+		},
+	}
+
+	// 将 FinalShell 分组下唯一主机移入 Singbox 后，FinalShell 应自动从分组列表删除
+	moved := app.settings.Hosts[0]
+	moved.Group = "Singbox"
+	afterMove, err := app.SaveHost(moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(afterMove.Groups, "FinalShell") || !slices.Contains(afterMove.Groups, "Singbox") {
+		t.Fatalf("迁移主机后空分组未自动删除: %#v", afterMove.Groups)
+	}
+
+	// 删除所有主机后，Singbox 分组也应自动删除；恢复后自动找回
+	_, err = app.DeleteHosts([]string{"h-fs", "h-sb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(app.settings.Groups) != 0 {
+		t.Fatalf("删除分组下全部主机后应清空该分组: %#v", app.settings.Groups)
+	}
+	restored, err := app.RestoreHost("h-sb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(restored.Groups, "Singbox") {
+		t.Fatalf("恢复主机后应自动恢复其所属分组: %#v", restored.Groups)
+	}
 }
 
 func TestPermanentDeleteHostRemovesRecordAndNodeDisplay(t *testing.T) {

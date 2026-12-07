@@ -194,3 +194,61 @@ test("编辑主机仅在修改 IP、端口、用户名或认证凭据时触发�
   assert.equal(hostRequiresReverify(base, { ...base, password: "changed" }), true);
   assert.equal(hostRequiresReverify(base, { ...base, credentialId: "cred-1" }), true);
 });
+
+test("分组下无存活主机时不再显示该空分组，并自动将当前筛选重置回全部分组", () => {
+  const elements = {
+    "#search": { value: "" },
+    "#showDeleted": { checked: false },
+    "#countryFilter": { value: "", innerHTML: "" },
+    "#groupFilter": { value: "FinalShell", innerHTML: "" },
+    "#recentFilter": {
+      classList: { toggle() {} },
+      setAttribute() {},
+    },
+    "#sortHosts": { value: "manual" },
+    "#hostCount": { textContent: "" },
+    "#hostList": {
+      className: "",
+      innerHTML: "",
+      querySelector: () => ({ scrollTop: 0, scrollLeft: 0 }),
+    },
+    "#hostSelectAll": { disabled: false, checked: false, indeterminate: false },
+    "#exportHosts": { textContent: "" },
+  };
+  const state = {
+    settings: {
+      groups: ["FinalShell", "中转"],
+      hosts: [
+        { id: "h-1", name: "HK-1", address: "1.1.1.1", group: "中转", protocol: "ssh", deleted: false },
+        { id: "h-2", name: "FS-Old", address: "2.2.2.2", group: "FinalShell", protocol: "ssh", deleted: true },
+      ],
+    },
+    hostSelection: new Set(),
+    expandedHosts: new Set(),
+    vpsOverview: { vpsList: [] },
+    vpsStatuses: {},
+    latencies: {},
+    recentOnly: false,
+    selected: "",
+  };
+
+  const { renderHosts } = vm.runInNewContext(
+    `(() => { ${extractFunction("renderHosts")} return { renderHosts }; })()`,
+    {
+      state,
+      $: (selector) => elements[selector] || null,
+      esc: (v) => String(v ?? ""),
+      vpsStatusText: () => "未检测",
+      vpsActionButtons: () => "",
+      updateBatchConnectButton: () => {},
+      updateTerminalToolButtons: () => {},
+    },
+  );
+
+  renderHosts();
+
+  assert.equal(elements["#groupFilter"].value, "");
+  assert.equal(elements["#groupFilter"].innerHTML.includes("FinalShell"), false);
+  assert.equal(elements["#groupFilter"].innerHTML.includes("中转"), true);
+  assert.equal(elements["#hostCount"].textContent, "全部 · 1 台");
+});

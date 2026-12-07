@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,7 +37,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const appVersion = "0.1.59"
+const appVersion = "0.1.60"
 
 const (
 	maxAIModelsResponseSize  = 2 << 20
@@ -292,6 +293,10 @@ func NewApp() (*App, error) {
 	}
 	if a.settings.DownloadDirectory == "" {
 		a.settings.DownloadDirectory = defaultDownloadDirectory()
+		settingsChanged = true
+	}
+	if cleanedGroups := syncActiveHostGroups(a.settings.Hosts, a.settings.Groups); !slices.Equal(cleanedGroups, a.settings.Groups) {
+		a.settings.Groups = cleanedGroups
 		settingsChanged = true
 	}
 	if settingsChanged {

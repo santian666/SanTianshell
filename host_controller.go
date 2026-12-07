@@ -24,6 +24,54 @@ import (
 	runtime2 "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
+func syncActiveHostGroups(hosts []remote.Host, existingGroups []string) []string {
+	activeByLower := make(map[string]string)
+	var orderedNew []string
+	for _, host := range hosts {
+		if host.Deleted {
+			continue
+		}
+		g := strings.TrimSpace(host.Group)
+		if g == "" {
+			continue
+		}
+		key := strings.ToLower(g)
+		if _, ok := activeByLower[key]; !ok {
+			activeByLower[key] = g
+			orderedNew = append(orderedNew, g)
+		}
+	}
+	if len(activeByLower) == 0 {
+		return []string{}
+	}
+	result := make([]string, 0, len(activeByLower))
+	seen := make(map[string]struct{}, len(activeByLower))
+	for _, g := range existingGroups {
+		trimmed := strings.TrimSpace(g)
+		if trimmed == "" {
+			continue
+		}
+		key := strings.ToLower(trimmed)
+		if _, hasActive := activeByLower[key]; !hasActive {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, trimmed)
+	}
+	for _, g := range orderedNew {
+		key := strings.ToLower(g)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, g)
+	}
+	return result
+}
+
 func (a *App) SaveHost(h remote.Host) (Settings, error) {
 	if err := a.requireUnlocked(); err != nil {
 		return Settings{}, err
@@ -124,6 +172,7 @@ func (a *App) SaveHost(h remote.Host) (Settings, error) {
 		a.mu.Unlock()
 		return Settings{}, err
 	}
+	candidate.Groups = syncActiveHostGroups(candidate.Hosts, candidate.Groups)
 	if err := a.commitSettingsLocked(candidate); err != nil {
 		a.mu.Unlock()
 		return Settings{}, err
@@ -599,6 +648,7 @@ func (a *App) DeleteHost(id string) (Settings, error) {
 			break
 		}
 	}
+	candidate.Groups = syncActiveHostGroups(candidate.Hosts, candidate.Groups)
 	if err := a.commitSettingsLocked(candidate); err != nil {
 		a.mu.Unlock()
 		return Settings{}, err
@@ -675,6 +725,7 @@ func (a *App) RestoreHost(id string) (Settings, error) {
 			break
 		}
 	}
+	candidate.Groups = syncActiveHostGroups(candidate.Hosts, candidate.Groups)
 	if err := a.commitSettingsLocked(candidate); err != nil {
 		return Settings{}, err
 	}
@@ -705,6 +756,7 @@ func (a *App) PermanentDeleteHost(id string) (Settings, error) {
 		return Settings{}, errors.New("请先将主机移入已删除")
 	}
 	candidate.Hosts = slices.Delete(candidate.Hosts, index, index+1)
+	candidate.Groups = syncActiveHostGroups(candidate.Hosts, candidate.Groups)
 	if err := a.commitSettingsLocked(candidate); err != nil {
 		a.mu.Unlock()
 		return Settings{}, err
@@ -1143,6 +1195,7 @@ func (a *App) importHostsFromPaths(paths []string, skipUnsupported bool) (HostIm
 	if finalShellCount > 0 && !slices.Contains(candidate.Groups, "FinalShell") {
 		candidate.Groups = append(candidate.Groups, "FinalShell")
 	}
+	candidate.Groups = syncActiveHostGroups(candidate.Hosts, candidate.Groups)
 	if e := a.commitSettingsLocked(candidate); e != nil {
 		return HostImportResult{}, e
 	}
@@ -1372,6 +1425,7 @@ func (a *App) SaveConnectedTemporaryHost(id string) (Settings, error) {
 		newSettings.Hosts = append(newSettings.Hosts, host)
 		savedIndex = len(newSettings.Hosts) - 1
 	}
+	newSettings.Groups = syncActiveHostGroups(newSettings.Hosts, newSettings.Groups)
 	if err := a.commitSettingsLocked(newSettings); err != nil {
 		return Settings{}, err
 	}
