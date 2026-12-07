@@ -1936,8 +1936,8 @@ func DialContext(ctx context.Context, h Host) (*ssh.Client, error) {
 		proxyDialTimeout := connectionTimeout
 		preBannerTimeout := time.Duration(0)
 		if allowDirectFallback {
-			proxyDialTimeout = minDuration(connectionTimeout, 4*time.Second)
-			preBannerTimeout = minDuration(connectionTimeout, 4*time.Second)
+			proxyDialTimeout = minDuration(connectionTimeout, 2500*time.Millisecond)
+			preBannerTimeout = minDuration(connectionTimeout, 2200*time.Millisecond)
 		}
 		rawConn, proxyDialErr := dialSOCKS5Context(ctx, h, address, proxyDialTimeout)
 		if proxyDialErr != nil {

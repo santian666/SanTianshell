@@ -534,9 +534,13 @@ EOF
   chmod 755 /usr/local/sbin/vps-management-singbox-log-clean
 
   if command -v systemctl >/dev/null 2>&1; then
-    if command -v apt-get >/dev/null 2>&1 && ! systemctl is-active --quiet systemd-resolved 2>/dev/null; then
-      DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
-      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd-resolved >/dev/null 2>&1 || true
+    need_dns_fix=0
+    if [ ! -s /etc/resolv.conf ] || ! grep -Eq '^[[:space:]]*nameserver[[:space:]]+' /etc/resolv.conf 2>/dev/null || grep -q '10\.20\.30\.40' /etc/resolv.conf 2>/dev/null; then
+      need_dns_fix=1
+    fi
+    if [ "$need_dns_fix" -eq 1 ] && command -v apt-get >/dev/null 2>&1 && ! systemctl is-active --quiet systemd-resolved 2>/dev/null; then
+      DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=8 -o Acquire::https::Timeout=8 update -qq >/dev/null 2>&1 || true
+      DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=8 -o Acquire::https::Timeout=8 install -y -qq systemd-resolved >/dev/null 2>&1 || true
       mkdir -p /etc/systemd/resolved.conf.d
       cat << 'RESEOF' > /etc/systemd/resolved.conf.d/dns.conf 2>/dev/null || true
 [Resolve]

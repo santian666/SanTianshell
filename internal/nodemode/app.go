@@ -969,7 +969,11 @@ func (a *App) DeploySingbox(alias string) core.CommandResult {
 	if err := a.requireAccess(); err != nil {
 		return core.CommandResult{Success: false, Message: err.Error()}
 	}
-	return a.service.DeploySingbox(alias)
+	return a.service.DeploySingboxWithProgress(alias, func(ev core.DeployProgressEvent) {
+		if a.ctx != nil {
+			runtime.EventsEmit(a.ctx, "deploy:progress", ev)
+		}
+	})
 }
 
 func (a *App) GetSingboxLog(alias string, maxLines int) core.CommandResult {

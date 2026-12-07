@@ -135,7 +135,10 @@ func TestDeploySingboxStreamsAndInstallsFysingboxEndToEnd(t *testing.T) {
 							}
 							switch {
 							case strings.Contains(cmdText, "TMP_PATH="):
-								_, _ = io.WriteString(channel, "ARCH=x86_64\nHAS_GZIP=1\nCURRENT_SHA=000000\nTMP_PATH=/tmp/santianshell-fysingbox.mock1\n")
+								_, _ = io.WriteString(channel, "ARCH=x86_64\nHAS_GZIP=1\nHAS_SHA256=1\nHAS_DL=1\nCURRENT_SHA=000000\nTMP_PATH=/tmp/santianshell-fysingbox.mock1\n")
+							case strings.Contains(cmdText, "try_pull"):
+								// 模拟直拉不可达，自动回退本地内置包流式上传
+								_, _ = io.WriteString(channel, "PREFETCH_OK=0\n")
 							case strings.Contains(cmdText, "gzip -dc >"):
 								gzData, _ := io.ReadAll(channel)
 								zr, zErr := gzip.NewReader(bytes.NewReader(gzData))
