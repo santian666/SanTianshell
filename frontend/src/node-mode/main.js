@@ -2456,12 +2456,12 @@ function renderProxyResults(results, location = null) {
 }
 
 async function deploySingbox(alias, button = null) {
-  if (!await appConfirm(`确认部署 ${alias} 吗？\n会在远程服务器执行 sing-box 安装命令，并使用安装脚本当前默认的最新内核。`, "部署 sing-box")) return;
+  if (!await appConfirm(`确认部署 ${alias} 吗？\n将在远程服务器部署内置 fysingbox (1.14.8-fysingbox-1.7.0) 专用优化内核（若已安装旧版将自动原地无损升级并保留节点配置）。`, "部署 fysingbox 内核")) return;
   if (button) {
     button.disabled = true;
     button.textContent = "部署中...";
   }
-  showLogDetail("部署中", `正在部署 ${alias}，请等待...\n（此过程需要下载并安装 sing-box，耗时约 10~30 秒，请勿重复操作）`, "log.txt", false);
+  showLogDetail("部署中", `正在向 ${alias} 上传并部署内置 fysingbox (1.14.8-fysingbox-1.7.0) 内核，请等待...\n（自动识别服务器架构、校验 SHA256 与现有配置，耗时约 10~30 秒，请勿重复操作）`, "log.txt", false);
   try {
     const result = await api.DeploySingbox(alias);
     if (result.success) {

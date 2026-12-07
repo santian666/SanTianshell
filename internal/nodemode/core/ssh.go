@@ -309,7 +309,7 @@ func (s *Service) ControlSingbox(alias string, action string) CommandResult {
 }
 
 func (s *Service) DeploySingbox(alias string) CommandResult {
-	return s.RunSSHCommand(alias, deploySingboxCommand(), 900)
+	return s.deployFysingbox(alias)
 }
 
 func (s *Service) GetSingboxLog(alias string, maxLines int) CommandResult {
@@ -460,15 +460,12 @@ func (s *Service) downloadRemoteConfig(client *ssh.Client, vps VPS, remotePath s
 	return nil, err
 }
 
-func deploySingboxCommand() string {
+func protectSingboxLogsShellFunction(includeAsyncTryRestart bool) string {
+	asyncLine := ""
+	if includeAsyncTryRestart {
+		asyncLine = "\n    nohup sh -c 'sleep 10; systemctl try-restart sing-box >/dev/null 2>&1 || true' >/dev/null 2>&1 &"
+	}
 	return strings.TrimSpace(`
-cd /
-export TERM=xterm
-set -e
-install_url='https://github.com/233boy/sing-box/raw/main/install.sh'
-tmp_file=$(mktemp /tmp/vps-management-singbox.XXXXXX)
-install_status=0
-trap 'rm -f "$tmp_file"' EXIT
 protect_singbox_logs() {
   if command -v jq >/dev/null 2>&1; then
     if [ -f /etc/sing-box/config.json ]; then
@@ -607,8 +604,7 @@ EOF
   if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload || true
     systemctl enable --now vps-management-singbox-log-clean.timer >/dev/null 2>&1 || true
-    systemctl start vps-management-singbox-log-clean.service >/dev/null 2>&1 || echo '警告：sing-box 日志轮转执行失败。' >&2
-    nohup sh -c 'sleep 10; systemctl try-restart sing-box >/dev/null 2>&1 || true' >/dev/null 2>&1 &
+    systemctl start vps-management-singbox-log-clean.service >/dev/null 2>&1 || echo '警告：sing-box 日志轮转执行失败。' >&2` + asyncLine + `
   fi
   if command -v iptables >/dev/null 2>&1; then
     iptables -C INPUT -p tcp --dport 10000:65000 -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport 10000:65000 -j ACCEPT 2>/dev/null || true
@@ -627,7 +623,19 @@ EOF
     firewall-cmd --permanent --add-port=10000-65000/udp >/dev/null 2>&1 || true
     firewall-cmd --reload >/dev/null 2>&1 || true
   fi
+}`)
 }
+
+func deploySingboxCommand() string {
+	return strings.TrimSpace(`
+cd /
+export TERM=xterm
+set -e
+install_url='https://github.com/233boy/sing-box/raw/main/install.sh'
+tmp_file=$(mktemp /tmp/vps-management-singbox.XXXXXX)
+install_status=0
+trap 'rm -f "$tmp_file"' EXIT
+` + protectSingboxLogsShellFunction(true) + `
 install_mirror_url='https://ghfast.top/https://github.com/233boy/sing-box/raw/main/install.sh'
 if command -v curl >/dev/null 2>&1; then
   curl -fsSL --connect-timeout 15 --max-time 60 "$install_url" -o "$tmp_file" || curl -fsSL --connect-timeout 15 --max-time 60 "$install_mirror_url" -o "$tmp_file"

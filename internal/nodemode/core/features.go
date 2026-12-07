@@ -1603,7 +1603,7 @@ func ruleInboundContains(value any, nodeTag string) bool {
 }
 
 func findRemoteSingBox(client *ssh.Client) string {
-	command := "if command -v sing-box >/dev/null 2>&1; then command -v sing-box; elif [ -x /usr/local/bin/sing-box ]; then echo /usr/local/bin/sing-box; elif [ -x /usr/bin/sing-box ]; then echo /usr/bin/sing-box; elif [ -x /etc/sing-box/sing-box ]; then echo /etc/sing-box/sing-box; elif [ -x /etc/sing-box/bin/sing-box ]; then echo /etc/sing-box/bin/sing-box; else echo ''; fi"
+	command := "if [ -x /etc/sing-box/bin/sing-box ]; then echo /etc/sing-box/bin/sing-box; elif command -v sing-box >/dev/null 2>&1; then command -v sing-box; elif [ -x /usr/local/bin/sing-box ]; then echo /usr/local/bin/sing-box; elif [ -x /usr/bin/sing-box ]; then echo /usr/bin/sing-box; elif [ -x /etc/sing-box/sing-box ]; then echo /etc/sing-box/sing-box; else echo ''; fi"
 	result := executeSSH(client, command, 15)
 	if !result.Success {
 		return ""
