@@ -2457,14 +2457,14 @@ function renderProxyResults(results, location = null) {
 }
 
 async function deploySingbox(alias, button = null) {
-  if (!await appConfirm(`确认部署 ${alias} 吗？\n将在远程服务器部署 fysingbox (1.14.8-fysingbox-1.7.0) 专用优化内核（优先机房千兆直拉，自动保留全部原有节点配置）。`, "部署 fysingbox 内核")) return;
+  if (!await appConfirm(`确认部署 ${alias} 吗？\n服务器将直接从 Git 仓库高速拉取 fysingbox (1.14.8-fysingbox-1.7.0) 内核并校验 SHA256（不走本机上传，完整保留原有节点配置）。`, "部署 fysingbox 内核")) return;
   if (button) {
     button.disabled = true;
     button.textContent = "部署中...";
   }
   showLogDetail("部署中", `正在准备部署 ${alias} (fysingbox 1.14.8-fysingbox-1.7.0)...`, "log.txt", false);
   setDetailProgress(5, "准备建立 SSH 连接...");
-  setText("detailProgressResult", "优先机房千兆直拉 + 本地内置包自动兜底（双重 SHA256 校验）");
+  setText("detailProgressResult", "由服务器直接从 Git 仓库高速拉取（SHA256 强校验，无需本地上传）");
   EventsOff?.("deploy:progress");
   EventsOn?.("deploy:progress", (ev) => {
     if (!ev || ev.alias !== alias) return;

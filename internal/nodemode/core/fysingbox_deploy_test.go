@@ -9,6 +9,9 @@ import (
 	"encoding/hex"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -17,24 +20,41 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-func TestBundledFysingboxAssetsDecompressAndMatchSHA256(t *testing.T) {
+func TestGitRepoFysingboxKernelAssetsDecompressAndMatchSHA256(t *testing.T) {
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("unable to locate test source path")
+	}
+	kernelDir := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", "..", "..", "kernel", "fysingbox"))
+
 	for _, rawArch := range []string{"x86_64", "aarch64"} {
 		spec, err := normalizeFysingboxArch(rawArch)
 		if err != nil {
 			t.Fatalf("normalizeFysingboxArch(%q) failed: %v", rawArch, err)
 		}
-		asset, err := loadVerifiedLocalFysingboxAsset(spec)
+		urls := fysingboxGitDownloadURLs(spec)
+		if len(urls) < 4 {
+			t.Fatalf("expected redundant Git/CDN/mirror download URLs, got %v", urls)
+		}
+
+		gzPath := filepath.Join(kernelDir, spec.GzFileName)
+		gzBytes, err := os.ReadFile(gzPath)
 		if err != nil {
-			t.Fatalf("loadVerifiedLocalFysingboxAsset(%s) failed: %v", spec.Arch, err)
+			t.Fatalf("expected kernel asset in Git repo at %s: %v", gzPath, err)
 		}
-		if len(asset.gzBytes) < 1024*1024 || len(asset.rawBytes) < 10*1024*1024 {
-			t.Fatalf("unexpected asset sizes for %s: gz=%d raw=%d", spec.Arch, len(asset.gzBytes), len(asset.rawBytes))
+		zr, err := gzip.NewReader(bytes.NewReader(gzBytes))
+		if err != nil {
+			t.Fatalf("gzip open %s failed: %v", gzPath, err)
 		}
-		// Verify ELF magic header (\x7fELF)
-		if !bytes.HasPrefix(asset.rawBytes, []byte{0x7f, 'E', 'L', 'F'}) {
+		rawBytes, err := io.ReadAll(zr)
+		_ = zr.Close()
+		if err != nil {
+			t.Fatalf("gzip read %s failed: %v", gzPath, err)
+		}
+		if !bytes.HasPrefix(rawBytes, []byte{0x7f, 'E', 'L', 'F'}) {
 			t.Fatalf("expected Linux ELF binary for %s", spec.Arch)
 		}
-		sum := sha256.Sum256(asset.rawBytes)
+		sum := sha256.Sum256(rawBytes)
 		if got := hex.EncodeToString(sum[:]); got != spec.SHA256 {
 			t.Fatalf("SHA256 mismatch for %s: got %s, want %s", spec.Arch, got, spec.SHA256)
 		}
@@ -50,6 +70,17 @@ func TestBuildFysingboxDeployScriptIncludesAtomicUpgradeAndRollback(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	pullCmd := remoteFysingboxGitPullCommand("/tmp/santianshell-fysingbox.abc123", spec)
+	for _, wantURL := range []string{
+		"https://github.com/santian666/SanTianshell/releases/download/",
+		"https://raw.githubusercontent.com/santian666/SanTianshell/main/kernel/fysingbox/fysingbox-linux-amd64.gz",
+		"https://ghfast.top/",
+	} {
+		if !strings.Contains(pullCmd, wantURL) {
+			t.Fatalf("remote Git pull command missing URL %q", wantURL)
+		}
+	}
+
 	script := buildFysingboxDeployScript("/tmp/santianshell-fysingbox.abc123", spec)
 	required := []string{
 		`staged_src='/tmp/santianshell-fysingbox.abc123'`,
@@ -72,7 +103,7 @@ func TestBuildFysingboxDeployScriptIncludesAtomicUpgradeAndRollback(t *testing.T
 	}
 }
 
-func TestDeploySingboxStreamsAndInstallsFysingboxEndToEnd(t *testing.T) {
+func TestDeploySingboxPullsDirectlyFromGitWithoutLocalUpload(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +125,7 @@ func TestDeploySingboxStreamsAndInstallsFysingboxEndToEnd(t *testing.T) {
 	}
 	defer ln.Close()
 
-	var uploadedSHA atomic.Value
+	var gitPullExecuted atomic.Bool
 	var deployExecuted atomic.Bool
 
 	go func() {
@@ -135,22 +166,10 @@ func TestDeploySingboxStreamsAndInstallsFysingboxEndToEnd(t *testing.T) {
 							}
 							switch {
 							case strings.Contains(cmdText, "TMP_PATH="):
-								_, _ = io.WriteString(channel, "ARCH=x86_64\nHAS_GZIP=1\nHAS_SHA256=1\nHAS_DL=1\nCURRENT_SHA=000000\nTMP_PATH=/tmp/santianshell-fysingbox.mock1\n")
+								_, _ = io.WriteString(channel, "ARCH=x86_64\nCURRENT_SHA=000000\nTMP_PATH=/tmp/santianshell-fysingbox.mock1\n")
 							case strings.Contains(cmdText, "try_pull"):
-								// 模拟直拉不可达，自动回退本地内置包流式上传
-								_, _ = io.WriteString(channel, "PREFETCH_OK=0\n")
-							case strings.Contains(cmdText, "gzip -dc >"):
-								gzData, _ := io.ReadAll(channel)
-								zr, zErr := gzip.NewReader(bytes.NewReader(gzData))
-								if zErr != nil {
-									_, _ = io.WriteString(channel.Stderr(), zErr.Error())
-									_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 1})
-									return
-								}
-								raw, _ := io.ReadAll(zr)
-								_ = zr.Close()
-								sum := sha256.Sum256(raw)
-								uploadedSHA.Store(hex.EncodeToString(sum[:]))
+								gitPullExecuted.Store(true)
+								_, _ = io.WriteString(channel, "PULL_SOURCE=https://github.com/santian666/SanTianshell/releases/download/v0.1.57/fysingbox-linux-amd64.gz\nPREFETCH_OK=1\n")
 							case strings.Contains(cmdText, "sing-box.fysingbox.staging"):
 								deployExecuted.Store(true)
 								_, _ = io.WriteString(channel, "sing-box version "+FysingboxCoreVersion+"\n")
@@ -190,18 +209,17 @@ func TestDeploySingboxStreamsAndInstallsFysingboxEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res := svc.DeploySingbox("test-fy")
+	var progressCount atomic.Int32
+	res := svc.DeploySingboxWithProgress("test-fy", func(ev DeployProgressEvent) {
+		progressCount.Add(1)
+	})
 	if !res.Success {
-		t.Fatalf("DeploySingbox failed: %+v", res)
+		t.Fatalf("DeploySingboxWithProgress failed: %+v", res)
 	}
-	gotSHA, _ := uploadedSHA.Load().(string)
-	if gotSHA != FysingboxLinuxAMD64SHA {
-		t.Fatalf("uploaded fysingbox SHA256 = %q, want %q", gotSHA, FysingboxLinuxAMD64SHA)
+	if !gitPullExecuted.Load() || !deployExecuted.Load() {
+		t.Fatalf("expected remote Git pull (%v) and atomic deploy (%v)", gitPullExecuted.Load(), deployExecuted.Load())
 	}
-	if !deployExecuted.Load() {
-		t.Fatal("expected atomic fysingbox deploy script to be executed")
-	}
-	if !strings.Contains(res.Message, FysingboxCoreVersion) {
-		t.Fatalf("expected result message to mention %s, got %q", FysingboxCoreVersion, res.Message)
+	if progressCount.Load() < 3 {
+		t.Fatalf("expected progress events, got %d", progressCount.Load())
 	}
 }

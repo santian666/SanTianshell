@@ -2,11 +2,10 @@
 chcp 65001 >nul
 setlocal
 
-set "VERSION=0.1.57"
+set "VERSION=0.1.58"
 set "RELEASE_DIR=release"
 set "X64_NAME=SanTianShell-%VERSION%-Windows-x64"
 set "IPERF3_SOURCE=build\windows\tools\iperf3\x64"
-set "FYSINGBOX_SOURCE=build\windows\tools\fysingbox"
 set "NSIS_DIR=%ProgramFiles(x86)%\NSIS"
 
 where makensis.exe >nul 2>nul
@@ -28,7 +27,6 @@ if exist "%RELEASE_DIR%\%X64_NAME%.exe" del /q "%RELEASE_DIR%\%X64_NAME%.exe"
 if exist "%RELEASE_DIR%\%X64_NAME%-Setup.exe" del /q "%RELEASE_DIR%\%X64_NAME%-Setup.exe"
 
 mkdir "%RELEASE_DIR%\%X64_NAME%\tools\iperf3\licenses"
-mkdir "%RELEASE_DIR%\%X64_NAME%\tools\fysingbox"
 
 if exist "build\bin\SanTianShell-amd64.exe" (
     copy /y "build\bin\SanTianShell-amd64.exe" "%RELEASE_DIR%\%X64_NAME%\SanTianShell.exe" >nul
@@ -50,10 +48,6 @@ for %%A in (iperf3.exe cygwin1.dll THIRD-PARTY-NOTICES.txt) do (
 )
 for %%A in (iperf3-LICENSE.txt Cygwin-Licensing.html Cygwin-COPYING.LIB.txt) do (
     copy /y "%IPERF3_SOURCE%\licenses\%%A" "%RELEASE_DIR%\%X64_NAME%\tools\iperf3\licenses\%%A" >nul
-    if errorlevel 1 exit /b %errorlevel%
-)
-for %%A in (fysingbox-linux-amd64.gz fysingbox-linux-arm64.gz SHA256SUMS.txt RELEASE_NOTES.md) do (
-    copy /y "%FYSINGBOX_SOURCE%\%%A" "%RELEASE_DIR%\%X64_NAME%\tools\fysingbox\%%A" >nul
     if errorlevel 1 exit /b %errorlevel%
 )
 

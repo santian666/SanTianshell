@@ -159,13 +159,6 @@ Section
     File "..\tools\iperf3\x64\licenses\iperf3-LICENSE.txt"
     File "..\tools\iperf3\x64\licenses\Cygwin-Licensing.html"
     File "..\tools\iperf3\x64\licenses\Cygwin-COPYING.LIB.txt"
-
-    DetailPrint "正在安装 fysingbox 部署内核组件"
-    SetOutPath "$INSTDIR\tools\fysingbox"
-    File "..\tools\fysingbox\fysingbox-linux-amd64.gz"
-    File "..\tools\fysingbox\fysingbox-linux-arm64.gz"
-    File "..\tools\fysingbox\SHA256SUMS.txt"
-    File "..\tools\fysingbox\RELEASE_NOTES.md"
     SetOutPath $INSTDIR
 
     !insertmacro wails.writeUninstaller
