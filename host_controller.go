@@ -65,7 +65,6 @@ func (a *App) SaveHost(h remote.Host) (Settings, error) {
 	if err := normalizeSSHHostOptions(&h); err != nil {
 		return Settings{}, err
 	}
-	modifiedExisting := false
 	connectionChanged := false
 	a.mu.Lock()
 	candidate := cloneSettings(a.settings)
@@ -113,7 +112,6 @@ func (a *App) SaveHost(h remote.Host) (Settings, error) {
 				}
 				connectionChanged = previousRevision != aiHostRevision(a.resolveStoredCredential(h))
 				candidate.Hosts[i] = h
-				modifiedExisting = true
 				found = true
 				break
 			}
@@ -137,7 +135,7 @@ func (a *App) SaveHost(h remote.Host) (Settings, error) {
 	}
 	settings := settingsForClient(a.settings)
 	a.mu.Unlock()
-	if modifiedExisting && a.aiAgent != nil {
+	if connectionChanged && a.aiAgent != nil {
 		a.aiAgent.Close()
 	}
 	if connectionChanged {

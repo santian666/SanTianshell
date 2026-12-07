@@ -2130,6 +2130,20 @@ async function saveVPS() {
   const originalAlias = el("vpsModal").dataset.originalAlias || "";
   const alias = el("vpsAlias").value.trim();
   const authMethod = el("vpsAuthMethod").value;
+  const nextAddress = el("vpsAddress").value.trim();
+  const nextPort = Number(el("vpsPort").value || 22);
+  const nextUsername = el("vpsUsername").value.trim();
+  const nextPassword = authMethod === "password" ? el("vpsPassword").value : "";
+  const nextKeyPath = authMethod === "key" ? el("vpsKeyPath").value.trim() : "";
+  const prevVps = originalAlias
+    ? (state.overview?.vpsList || []).find((item) => (item.alias || item.id) === originalAlias)
+    : null;
+  const needRemoteRefresh = !prevVps ||
+    String(prevVps.address || "").trim() !== nextAddress ||
+    Number(prevVps.port || 22) !== nextPort ||
+    String(prevVps.username || "root").trim() !== nextUsername ||
+    String(prevVps.key_path || "").trim() !== nextKeyPath ||
+    (authMethod === "password" && nextPassword !== "" && nextPassword !== String(prevVps.password || ""));
   try {
     if (saveBtn) {
       saveBtn.disabled = true;
@@ -2137,17 +2151,16 @@ async function saveVPS() {
     }
     if (cancelBtn) cancelBtn.disabled = true;
     if (closeBtn) closeBtn.disabled = true;
-    showToast("正在保存 VPS 配置...");
     await api.SaveVPS({
       id: originalAlias || alias,
       hostId: el("vpsModal").dataset.hostId || "",
       original_alias: originalAlias,
       alias,
-      address: el("vpsAddress").value.trim(),
-      port: Number(el("vpsPort").value || 22),
-      username: el("vpsUsername").value.trim(),
-      password: authMethod === "password" ? el("vpsPassword").value : "",
-      key_path: authMethod === "key" ? el("vpsKeyPath").value.trim() : "",
+      address: nextAddress,
+      port: nextPort,
+      username: nextUsername,
+      password: nextPassword,
+      key_path: nextKeyPath,
       domain: el("vpsDomain").value.trim(),
       middle_domain: el("vpsMiddleDomain").value.trim(),
       countryCode: el("vpsCountryCode").value.trim().toUpperCase(),
@@ -2156,7 +2169,9 @@ async function saveVPS() {
     showToast("VPS 已保存");
     await loadOverview();
     if (originalAlias && originalAlias !== alias) clearStatusCacheFor(originalAlias);
-    await refreshStatusAfterVpsChange(alias, { syncRemote: !originalAlias });
+    if (needRemoteRefresh) {
+      await refreshStatusAfterVpsChange(alias, { syncRemote: !originalAlias });
+    }
   } finally {
     if (saveBtn) {
       saveBtn.disabled = false;

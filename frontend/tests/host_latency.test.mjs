@@ -152,3 +152,45 @@ test("手动延迟检测失败后会释放检测状态并保留真实原因", as
   assert.match(harness.state.latencies[harness.id].title, /SOCKS5 目标连接超时/);
   assert.equal(harness.state.latencyChecks.has(harness.id), false);
 });
+
+test("编辑主机仅在修改 IP、端口、用户名或认证凭据时触发重新认证检测", () => {
+  const { hostRequiresReverify } = vm.runInNewContext(
+    `(() => { ${extractFunction("hostRequiresReverify")} return { hostRequiresReverify }; })()`,
+    {},
+  );
+  const base = {
+    id: "h-1",
+    name: "IEPL-HK2",
+    group: "中转",
+    protocol: "ssh",
+    address: "155.117.96.194",
+    port: 22,
+    username: "root",
+    authType: "password",
+    password: "secret",
+    vpsDomain: "14.23.28.125",
+    vpsMiddleDomain: "",
+    remark: "old-remark",
+  };
+
+  assert.equal(hostRequiresReverify(null, base), true);
+  assert.equal(hostRequiresReverify({ ...base, temporary: true }, base), true);
+  assert.equal(
+    hostRequiresReverify(base, {
+      ...base,
+      name: "IEPL-HK2-Renamed",
+      group: "香港组",
+      remark: "new-remark",
+      vpsDomain: "new.example.com",
+      vpsMiddleDomain: "relay.example.com",
+      timeout: 30,
+      keepAlive: 60,
+    }),
+    false,
+  );
+  assert.equal(hostRequiresReverify(base, { ...base, address: "155.117.96.195" }), true);
+  assert.equal(hostRequiresReverify(base, { ...base, port: 2222 }), true);
+  assert.equal(hostRequiresReverify(base, { ...base, username: "ubuntu" }), true);
+  assert.equal(hostRequiresReverify(base, { ...base, password: "changed" }), true);
+  assert.equal(hostRequiresReverify(base, { ...base, credentialId: "cred-1" }), true);
+});
