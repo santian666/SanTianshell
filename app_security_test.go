@@ -306,6 +306,9 @@ func TestLockedAppRejectsProtectedOperationsAndNodeMode(t *testing.T) {
 	if plState := nm.GetPortLimitState("vps-1"); plState.Success || !strings.Contains(plState.Message, "软件已锁定") {
 		t.Fatalf("锁屏状态下 nodemode.GetPortLimitState 未被拦截: %#v", plState)
 	}
+	if plUp := nm.UpgradePortLimit("vps-1"); plUp.Success || !strings.Contains(plUp.Message, "软件已锁定") {
+		t.Fatalf("锁屏状态下 nodemode.UpgradePortLimit 未被拦截: %#v", plUp)
+	}
 	if plAct := nm.ExecutePortLimitAction("vps-1", core.PortLimitActionRequest{Action: "status"}); plAct.OK || !strings.Contains(plAct.Error, "软件已锁定") {
 		t.Fatalf("锁屏状态下 nodemode.ExecutePortLimitAction 未被拦截: %#v", plAct)
 	}

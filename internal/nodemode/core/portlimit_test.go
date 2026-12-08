@@ -145,3 +145,16 @@ func TestBuildPortLimitIPCCommandAndExtractJSON(t *testing.T) {
 		t.Fatalf("extractLastJSONLine = %q", got)
 	}
 }
+
+func TestBuildPortLimitDeployCommandPreservesConfigAndSyncsFQSysctl(t *testing.T) {
+	cmd := buildPortLimitDeployCommand()
+	if !strings.Contains(cmd, "if [ ! -f /etc/portlimit/config.json ]; then") {
+		t.Fatalf("deploy command must preserve existing /etc/portlimit/config.json on upgrade/reinstall: %s", cmd)
+	}
+	if !strings.Contains(cmd, "sysctl -w net.core.default_qdisc=fq") {
+		t.Fatalf("deploy command should ensure default_qdisc=fq when BBR is active: %s", cmd)
+	}
+	if !strings.Contains(cmd, portLimitInstallURL) {
+		t.Fatalf("deploy command missing install URL: %s", cmd)
+	}
+}

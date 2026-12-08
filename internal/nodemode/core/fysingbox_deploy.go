@@ -341,7 +341,8 @@ fi
 
 if command -v sysctl >/dev/null 2>&1; then
   cur_cc=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || true)
-  if [ "$cur_cc" != "bbr" ]; then
+  cur_qd=$(sysctl -n net.core.default_qdisc 2>/dev/null || true)
+  if [ "$cur_cc" != "bbr" ] || [ "$cur_qd" != "fq" ]; then
     mkdir -p /etc/sysctl.d 2>/dev/null || true
     printf 'net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n' > /etc/sysctl.d/99-santianshell-bbr.conf 2>/dev/null || true
     sysctl -w net.core.default_qdisc=fq >/dev/null 2>&1 || true

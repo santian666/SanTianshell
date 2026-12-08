@@ -134,6 +134,9 @@ test("端口限速弹窗具备统一顶栏、10000-60000默认范围与行内调
   assert.match(nodeHtml, /id="plCustomRuleDrawer"/);
   assert.doesNotMatch(nodeHtml, /id="plHeaderBadge"/);
   assert.doesNotMatch(nodeMain, /plHeaderBadge|plDefaultRateInput|plSaveBoundsBtn|plSyncPresetChips/);
+  assert.match(nodeHtml, /id="plUpgradeBtn"[^>]*>升级<\/button>/);
+  assert.match(nodeMain, /api\.UpgradePortLimit\(alias\)/);
+  assert.match(nodeMain, /on\("plUpgradeBtn",\s*"click",\s*upgradePortLimitFromModal\)/);
   assert.match(nodeMain, /已暂停 \(不限速\)/);
   assert.match(nodeMain, /data-pl-save-inline/);
 });

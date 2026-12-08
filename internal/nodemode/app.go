@@ -1249,6 +1249,13 @@ func (a *App) InstallPortLimit(alias string) core.PortLimitState {
 	return a.service.InstallPortLimit(alias)
 }
 
+func (a *App) UpgradePortLimit(alias string) core.PortLimitState {
+	if err := a.requireAccess(); err != nil {
+		return core.PortLimitState{Success: false, Alias: alias, State: "error", Message: err.Error()}
+	}
+	return a.service.UpgradePortLimit(alias)
+}
+
 func (a *App) StartPortLimitService(alias string) core.PortLimitState {
 	if err := a.requireAccess(); err != nil {
 		return core.PortLimitState{Success: false, Alias: alias, State: "error", Message: err.Error()}

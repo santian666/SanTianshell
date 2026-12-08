@@ -3041,6 +3041,76 @@ async function startPortLimitServiceFromModal() {
   }
 }
 
+const PORT_LIMIT_MIN_RECOMMENDED_VERSION = "1.0.3";
+
+function plCompareSemver(left = "", right = "") {
+  const parse = (raw) => String(raw || "")
+    .trim()
+    .replace(/^v/i, "")
+    .split(/[.+-]/)
+    .slice(0, 3)
+    .map((part) => Number.parseInt(part, 10) || 0);
+  const a = parse(left);
+  const b = parse(right);
+  for (let i = 0; i < 3; i += 1) {
+    const av = a[i] || 0;
+    const bv = b[i] || 0;
+    if (av !== bv) return av < bv ? -1 : 1;
+  }
+  return 0;
+}
+
+async function upgradePortLimitFromModal() {
+  const alias = portLimitState.alias;
+  if (!alias || portLimitState.busy) return;
+  const oldVersion = String(portLimitState.status?.version || "").trim();
+  portLimitState.busy = true;
+  const btn = el("plUpgradeBtn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "升级中...";
+  }
+  plShowFeedback("正在从 GitHub 拉取最新 PortLimit 并无损升级（原有端口范围、限速规则与白名单均完整保留）...", false);
+  try {
+    const res = await api.UpgradePortLimit(alias);
+    if (alias !== portLimitState.alias) return;
+    if (res?.state === "running" && res.status) {
+      portLimitState.status = res.status;
+      portLimitState.diagnostics = null;
+      plSwitchView("manage");
+      renderPortLimitPanel(res.status);
+      if (portLimitState.tab === "diagnostics") {
+        void loadPortLimitDiagnostics();
+      }
+      const newVersion = String(res.status.version || "").trim();
+      if (oldVersion && newVersion && oldVersion !== newVersion) {
+        plShowFeedback(`升级完成：已从 v${oldVersion} 无损升级至 v${newVersion}（原有规则已全部保留）`, false);
+      } else if (newVersion) {
+        plShowFeedback(`已更新至最新 PortLimit v${newVersion} 并重启生效（原有规则已全部保留）`, false);
+      } else {
+        plShowFeedback(res.message || "PortLimit 升级成功", false);
+      }
+      return;
+    }
+    plShowFeedback(res?.message || "升级 PortLimit 失败", true);
+    if (res && !portLimitState.status) {
+      applyPortLimitStateResult(res);
+    }
+  } catch (err) {
+    if (alias !== portLimitState.alias) return;
+    plShowFeedback(frontendErrorMessage(err, "升级 PortLimit 失败"), true);
+  } finally {
+    portLimitState.busy = false;
+    if (btn) {
+      btn.disabled = false;
+      const curVer = String(portLimitState.status?.version || "").trim();
+      const outdated = Boolean(curVer) && plCompareSemver(curVer, PORT_LIMIT_MIN_RECOMMENDED_VERSION) < 0;
+      btn.className = outdated ? "btn small primary" : "btn small outline";
+      btn.textContent = "升级";
+    }
+  }
+}
+
 async function uninstallPortLimitFromModal() {
   const alias = portLimitState.alias;
   if (!alias || portLimitState.busy) return;
@@ -3101,6 +3171,14 @@ function renderPortLimitPanel(st) {
   const memMB = (Number(st.mem_alloc_bytes || 0) / (1024 * 1024)).toFixed(1);
   setText("plMetaSummary", `v${st.version || "—"} · 运行 ${plFormatUptime(st.uptime_seconds)} · 内存 ${memMB} MB`);
 
+  const curVersion = String(st.version || "").trim();
+  const isOutdatedVersion = Boolean(curVersion) && plCompareSemver(curVersion, PORT_LIMIT_MIN_RECOMMENDED_VERSION) < 0;
+  const upgradeBtn = el("plUpgradeBtn");
+  if (upgradeBtn && !portLimitState.busy) {
+    upgradeBtn.className = isOutdatedVersion ? "btn small primary" : "btn small outline";
+    upgradeBtn.textContent = "升级";
+  }
+
   const pauseBtn = el("plPauseToggleBtn");
   if (pauseBtn) {
     pauseBtn.textContent = enabled ? "暂停限速" : "恢复限速";
@@ -3139,6 +3217,9 @@ function renderPortLimitPanel(st) {
   const fbBanner = el("plFallbackBanner");
   if (fbBanner) {
     const warnings = [];
+    if (isOutdatedVersion) {
+      warnings.push(`检测到当前 PortLimit 为旧版 v${curVersion}，点击右上角“升级”可保留现有规则无损更新至新版（支持多队列网卡自动切换 mq+fq 无损 EDT）。`);
+    }
     if (eng.fallback_note) {
       warnings.push(`引擎提示：${eng.fallback_note}`);
     }
@@ -5587,6 +5668,7 @@ on("plInstallBtn", "click", installPortLimitFromModal);
 on("plStartServiceBtn", "click", startPortLimitServiceFromModal);
 on("plRecheckBtn", "click", () => refreshPortLimitState(false));
 on("plRefreshBtn", "click", () => refreshPortLimitState(true));
+on("plUpgradeBtn", "click", upgradePortLimitFromModal);
 on("plUninstallBtn", "click", uninstallPortLimitFromModal);
 on("plPauseToggleBtn", "click", () => {
   const enabled = Boolean(portLimitState.status?.config?.enabled);

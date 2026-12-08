@@ -15,6 +15,7 @@ const (
 	portLimitInstallURL           = "https://raw.githubusercontent.com/santian666/portlimit/main/scripts/install.sh"
 	portLimitSocketPath           = "/run/portlimit/portlimit.sock"
 	portLimitBinaryPath           = "/usr/local/bin/portlimit"
+	portLimitRecommendedVersion   = "1.0.3"
 	portLimitMinNonZeroBps        = 10 * 1_000
 	portLimitMaxRateBps           = 100 * 1_000_000_000
 	portLimitMaxRangeOverrideSpan = 2000
@@ -481,11 +482,14 @@ func (s *Service) GetPortLimitState(alias string) PortLimitState {
 	return parsePortLimitProbeOutput(alias, cmdRes.Stdout)
 }
 
-func (s *Service) InstallPortLimit(alias string) PortLimitState {
-	// 安装前预先写入默认不限速配置（10000-60000 端口，default_rate_bps=0），确保装完不主动限速，仅在用户设置速率后生效。
-	installCmd := fmt.Sprintf(`set -e
+func buildPortLimitDeployCommand() string {
+	// 仅在首次安装（不存在 /etc/portlimit/config.json）时写入默认不限速配置；
+	// 已安装机器（重装或升级）完整保留原有端口范围、默认速率、独立规则与白名单。
+	// 同时若系统已开启 BBR 但 default_qdisc 尚未设为 fq，自动补齐 default_qdisc=fq 以便 PortLimit 热切换为 mq+fq 无损 EDT。
+	return fmt.Sprintf(`set -e
 mkdir -p /etc/portlimit
-cat > /etc/portlimit/config.json <<'EOF'
+if [ ! -f /etc/portlimit/config.json ]; then
+  cat > /etc/portlimit/config.json <<'EOF'
 {
   "enabled": true,
   "port_min": 10000,
@@ -499,43 +503,81 @@ cat > /etc/portlimit/config.json <<'EOF'
   "whitelist_ports": []
 }
 EOF
+fi
+if command -v sysctl >/dev/null 2>&1; then
+  cur_cc=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || true)
+  cur_qd=$(sysctl -n net.core.default_qdisc 2>/dev/null || true)
+  if [ "$cur_cc" = "bbr" ] && [ "$cur_qd" != "fq" ]; then
+    mkdir -p /etc/sysctl.d 2>/dev/null || true
+    printf 'net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n' > /etc/sysctl.d/99-santianshell-bbr.conf 2>/dev/null || true
+    sysctl -w net.core.default_qdisc=fq >/dev/null 2>&1 || true
+  fi
+fi
+TS=$(date +%%s 2>/dev/null || echo 0)
 if command -v curl >/dev/null 2>&1; then
-  curl -fsSL %s | bash
+  curl -fsSL -H 'Cache-Control: no-cache' "%s?ts=${TS}" | bash
 elif command -v wget >/dev/null 2>&1; then
-  wget -qO- %s | bash
+  wget --no-cache -qO- "%s?ts=${TS}" | bash
 else
   echo "VPS 缺少 curl 或 wget，无法自动下载 PortLimit 安装脚本" >&2
   exit 1
 fi`, portLimitInstallURL, portLimitInstallURL)
+}
 
-	res := s.runPortLimitSSHCommand(alias, installCmd, 120)
+func (s *Service) deployPortLimit(alias string, isUpgrade bool) PortLimitState {
+	res := s.runPortLimitSSHCommand(alias, buildPortLimitDeployCommand(), 120)
 	output := strings.TrimSpace(strings.Join([]string{strings.TrimSpace(res.Stdout), strings.TrimSpace(res.Stderr)}, "\n"))
 	if !res.Success {
+		failMsg := "安装 PortLimit 失败"
+		if isUpgrade {
+			failMsg = "升级 PortLimit 失败"
+		}
 		return PortLimitState{
 			Success: false,
 			Alias:   alias,
 			State:   "error",
-			Message: firstNonEmpty(res.Message, "安装 PortLimit 失败"),
+			Message: firstNonEmpty(res.Message, failMsg),
 			Output:  output,
 		}
 	}
 
-	// Wait briefly for daemon socket to come online after systemd starts it.
+	// Wait briefly for daemon socket to come online after systemd starts/restarts it.
 	var state PortLimitState
-	for attempt := 0; attempt < 5; attempt++ {
+	for attempt := 0; attempt < 6; attempt++ {
 		state = s.GetPortLimitState(alias)
 		if state.State == "running" && state.Status != nil {
 			state.Output = output
-			state.Message = "PortLimit 安装成功（当前默认不限速，设置限速值后立即生效）"
+			if isUpgrade {
+				ver := strings.TrimSpace(state.Status.Version)
+				if ver != "" {
+					state.Message = fmt.Sprintf("PortLimit 已无损升级至 v%s（原有限速规则与白名单已完整保留）", ver)
+				} else {
+					state.Message = "PortLimit 已无损升级至最新版本（原有限速规则与白名单已完整保留）"
+				}
+			} else {
+				state.Message = "PortLimit 安装成功（当前默认不限速，设置限速值后立即生效）"
+			}
 			return state
 		}
 		time.Sleep(600 * time.Millisecond)
 	}
 	state.Output = output
 	if state.Message == "" {
-		state.Message = "安装脚本已执行，但后台服务尚未就绪"
+		if isUpgrade {
+			state.Message = "升级脚本已执行，但后台服务尚未就绪"
+		} else {
+			state.Message = "安装脚本已执行，但后台服务尚未就绪"
+		}
 	}
 	return state
+}
+
+func (s *Service) InstallPortLimit(alias string) PortLimitState {
+	return s.deployPortLimit(alias, false)
+}
+
+func (s *Service) UpgradePortLimit(alias string) PortLimitState {
+	return s.deployPortLimit(alias, true)
 }
 
 func (s *Service) StartPortLimitService(alias string) PortLimitState {
