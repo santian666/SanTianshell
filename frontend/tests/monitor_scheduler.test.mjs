@@ -200,3 +200,51 @@ test("标准化进程输出保留 PID、CPU、内存和命令", () => {
   assert.equal(rows[0].memory, "4.2");
   assert.equal(rows[1].command, "helper --once");
 });
+
+test("物理网卡按 1 秒周期刷新硬件计数时，0.5 秒流式采样不会出现归零与翻倍锯齿", () => {
+  const { updateSessionNetwork } = vm.runInNewContext(
+    `(() => {
+      ${extractFunction("monitorSection")}
+      ${extractFunction("parseNetworkSamples")}
+      ${extractFunction("updateSessionNetwork")}
+      return { updateSessionNetwork };
+    })()`,
+    { Date },
+  );
+
+  const session = {
+    networkSample: null,
+    networkTicks: [],
+    networkUp: 0,
+    networkDown: 0,
+    networkHistory: [],
+    networkUpdatedAt: 0,
+    networkError: "",
+  };
+  const MB = 1_000_000;
+  // 模拟独立服务器网卡驱动每 1.0s 才把 42 MB 硬件字节刷进 /proc/net/dev，而监控流每 0.5s 采样一次：
+  const frames = [
+    { sec: 100.0, rx: 100 * MB, tx: 100 * MB },
+    { sec: 100.5, rx: 100 * MB, tx: 100 * MB },
+    { sec: 101.0, rx: 142 * MB, tx: 140 * MB },
+    { sec: 101.5, rx: 142 * MB, tx: 140 * MB },
+    { sec: 102.0, rx: 184 * MB, tx: 180 * MB },
+    { sec: 102.5, rx: 184 * MB, tx: 180 * MB },
+    { sec: 103.0, rx: 226 * MB, tx: 220 * MB },
+    { sec: 103.5, rx: 226 * MB, tx: 220 * MB },
+  ];
+
+  for (const f of frames) {
+    updateSessionNetwork(session, `__NETWORK__\neno1 ${f.rx} ${f.tx} ${f.sec}\n`);
+    if (f.sec >= 101.0) {
+      assert.equal(Math.round(session.networkDown / MB), 42, `t=${f.sec}s 下载速率不应归零或翻倍: ${session.networkDown}`);
+      assert.equal(Math.round(session.networkUp / MB), 40, `t=${f.sec}s 上传速率不应归零或翻倍: ${session.networkUp}`);
+    }
+  }
+  assert.equal(session.networkHistory.includes(0), false, "持续有流量时历史柱状图不应插入 0 B/s 假断流点");
+
+  // 当超过 1.6 秒无任何硬件计数增长时，应准确回落到 0 B/s
+  updateSessionNetwork(session, `__NETWORK__\neno1 ${226 * MB} ${220 * MB} 105.2\n`);
+  assert.equal(session.networkDown, 0);
+  assert.equal(session.networkUp, 0);
+});

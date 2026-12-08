@@ -466,7 +466,8 @@ func (s *Service) runPortLimitSSHCommand(alias string, command string, timeoutSe
 		return CommandResult{Success: false, ExitCode: -1, Message: err.Error()}
 	}
 	defer release()
-	return executeSSH(client, s.wrapRootCommand(vps, command), timeoutSeconds)
+	posixCmd := "sh -c '" + strings.ReplaceAll(command, "'", `'\''`) + "'"
+	return executeSSH(client, s.wrapRootCommand(vps, posixCmd), timeoutSeconds)
 }
 
 func (s *Service) GetPortLimitState(alias string) PortLimitState {

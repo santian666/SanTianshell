@@ -146,6 +146,11 @@ func bestLatency(attempts int, probe func() (int64, error)) (int64, error) {
 	return -1, lastErr
 }
 
+// wrapPOSIXShellCommand 显式通过 POSIX sh 执行后台脚本，兼容将默认登录 Shell 设为 fish / csh / tcsh 的服务器。
+func wrapPOSIXShellCommand(script string) string {
+	return "sh -c '" + strings.ReplaceAll(script, "'", `'\''`) + "'"
+}
+
 func (a *App) CheckHostSingboxStatus(id string) (string, error) {
 	h, err := a.host(id)
 	if err != nil {
@@ -155,7 +160,7 @@ func (a *App) CheckHostSingboxStatus(id string) (string, error) {
 		return "", errors.New("仅 SSH 主机支持 Sing-box 状态检测")
 	}
 	command := `if (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet sing-box) || pgrep -x sing-box >/dev/null 2>&1; then echo running; elif command -v sing-box >/dev/null 2>&1 || [ -x /etc/sing-box/bin/sing-box ] || (command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files sing-box.service --no-legend 2>/dev/null | grep -q sing-box); then echo stopped; else echo not_installed; fi`
-	result, err := a.RunCommand(id, command)
+	result, err := a.RunCommand(id, wrapPOSIXShellCommand(command))
 	if err != nil {
 		return "", err
 	}
@@ -173,7 +178,7 @@ func (a *App) runMonitorCommand(id string, clientEpoch int, command string, time
 	if err != nil {
 		return remote.Result{}, err
 	}
-	return shell.RunMonitorTimeout(command, timeout)
+	return shell.RunMonitorTimeout(wrapPOSIXShellCommand(command), timeout)
 }
 
 func (a *App) GetMonitorFast(id string, clientEpoch int) (remote.Result, error) {
@@ -575,7 +580,7 @@ func (a *App) StartMonitorStream(id string, clientEpoch int) error {
 
 	rttCtx, rttCancel := context.WithCancel(a.lifecycleContext())
 	if err := shell.StartMonitorStream(
-		monitorStreamCommand,
+		wrapPOSIXShellCommand(monitorStreamCommand),
 		func(frame string) {
 			cur, curErr := a.connectedShell(id, clientEpoch)
 			ctx, ctxErr := a.runtimeContext()
