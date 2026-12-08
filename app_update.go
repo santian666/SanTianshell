@@ -322,6 +322,30 @@ func extractTagFromReleasePath(rawPath string) string {
 	return strings.TrimSpace(rest)
 }
 
+// sanitizeUpdateError 剥离 GitHub/Azure 下载重定向中的超长签名查询串（?sp=...&jwt=...），防止泄露令牌或撑破前端弹窗。
+func sanitizeUpdateError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var uerr *url.Error
+	if errors.As(err, &uerr) && uerr.URL != "" {
+		cleanURL := uerr.URL
+		if q := strings.IndexByte(cleanURL, '?'); q >= 0 {
+			cleanURL = cleanURL[:q]
+		}
+		if parsed, perr := url.Parse(cleanURL); perr == nil && parsed.Host != "" {
+			base := filepath.Base(parsed.Path)
+			if len(parsed.Path) > 42 && base != "" && base != "." && base != "/" {
+				cleanURL = parsed.Scheme + "://" + parsed.Host + "/.../" + base
+			} else {
+				cleanURL = parsed.Scheme + "://" + parsed.Host + parsed.Path
+			}
+		}
+		return fmt.Errorf("%s %s: %w", uerr.Op, cleanURL, uerr.Err)
+	}
+	return err
+}
+
 func (m *AppUpdateManager) CheckUpdate() (*AppUpdateInfo, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -380,7 +404,7 @@ func (m *AppUpdateManager) CheckUpdate() (*AppUpdateInfo, error) {
 		}
 	}
 
-	return nil, fmt.Errorf("检查更新失败，无法连接 GitHub：%w", lastErr)
+	return nil, fmt.Errorf("检查更新失败，无法连接 GitHub：%w", sanitizeUpdateError(lastErr))
 }
 
 type updateProgressWriter struct {
@@ -451,19 +475,43 @@ func downloadUpdateAsset(downloadURL, destPath string, expectedSize int64, onPro
 	if parsed, err := url.Parse(downloadURL); err == nil && isLoopbackUpdateHost(parsed.Host) {
 		isLocal = true
 	}
-	maxAttempts := 3
+	maxTotalRounds := 8
+	maxStalledFailures := 3
 	if isLocal {
-		maxAttempts = 1
+		maxTotalRounds = 1
+		maxStalledFailures = 1
 	}
-	for attempt := 0; attempt < maxAttempts; attempt++ {
-		if attempt > 0 {
-			time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
+	stalledFailures := 0
+	for round := 0; round < maxTotalRounds; round++ {
+		if round > 0 {
+			delay := time.Duration(stalledFailures+1) * 400 * time.Millisecond
+			if delay > 1500*time.Millisecond {
+				delay = 1500 * time.Millisecond
+			}
+			time.Sleep(delay)
 		}
-		useProxy := attempt < 2
-		if err := downloadUpdateAssetAttemptWithClient(downloadURL, destPath, expectedSize, onProgress, true, useProxy); err == nil {
+		var prevSize int64
+		if fi, err := os.Stat(destPath); err == nil {
+			prevSize = fi.Size()
+		}
+		useProxy := stalledFailures < 2
+		err := downloadUpdateAssetAttemptWithClient(downloadURL, destPath, expectedSize, onProgress, true, useProxy)
+		if err == nil {
 			return nil
+		}
+		lastErr = sanitizeUpdateError(err)
+		var curSize int64
+		if fi, statErr := os.Stat(destPath); statErr == nil {
+			curSize = fi.Size()
+		}
+		if curSize > prevSize {
+			// 本轮已成功续传了一部分字节，重置无进展失败计数继续断点续传
+			stalledFailures = 0
 		} else {
-			lastErr = err
+			stalledFailures++
+			if stalledFailures >= maxStalledFailures {
+				break
+			}
 		}
 	}
 	return lastErr
@@ -497,7 +545,7 @@ func downloadUpdateAssetAttemptWithClient(downloadURL, destPath string, expected
 	client := newUpdateHTTPClientWithProxy(10*time.Minute, useProxy)
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("下载更新包失败：%w", err)
+		return fmt.Errorf("下载更新包失败：%w", sanitizeUpdateError(err))
 	}
 	defer resp.Body.Close()
 
@@ -544,7 +592,7 @@ func downloadUpdateAssetAttemptWithClient(downloadURL, destPath string, expected
 		onProgress: onProgress,
 	}
 	_, err = io.Copy(out, io.TeeReader(io.LimitReader(resp.Body, appUpdateDownloadLimit), pw))
-	return err
+	return sanitizeUpdateError(err)
 }
 
 func extractZipArchive(zipPath, destDir string) error {

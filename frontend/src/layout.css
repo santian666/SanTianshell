@@ -2550,14 +2550,32 @@ html.ui-scaled .security-settings,html.ui-scaled .about-grid article:last-child{
   flex-wrap: wrap;
 }
 .update-check-hint {
+  min-width: 0;
+  max-width: 100%;
   color: var(--text-secondary);
   font-size: 12px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .app-update-dialog {
   width: min(460px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
   padding: 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+  overflow-x: hidden;
+}
+.app-update-dialog > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.app-update-dialog > .actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .app-update-dialog > header {
   display: flex;
@@ -2612,13 +2630,34 @@ html.ui-scaled .security-settings,html.ui-scaled .about-grid article:last-child{
 }
 .app-update-progress-box {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  min-width: 0;
 }
 .app-update-progress-status {
   display: flex;
+  align-items: flex-start;
   justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
   font-size: 12px;
   color: var(--text-secondary);
+}
+#appUpdateStatusText {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.45;
+  max-height: 76px;
+  overflow-y: auto;
+}
+#appUpdateStatusText.is-error {
+  color: #f87171;
+}
+#appUpdatePercentText {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 .app-update-progress-bar-bg {
   height: 8px;

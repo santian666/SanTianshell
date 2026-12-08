@@ -255,3 +255,20 @@ test("分组下无存活主机时不再显示该空分组，并自动将当前�
   assert.equal(elements["#groupFilter"].innerHTML.includes("中转"), true);
   assert.equal(elements["#hostCount"].textContent, "全部 · 1 台");
 });
+
+test("在线更新弹窗具备 minmax(0, 1fr) 防溢出布局并自动剥离超长签名下载 URL 参数", () => {
+  assert.match(layoutSource, /\.app-update-dialog\s*\{[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)[\s\S]*overflow-x:\s*hidden/);
+  assert.match(layoutSource, /#appUpdateStatusText\s*\{[\s\S]*min-width:\s*0[\s\S]*overflow-wrap:\s*anywhere/);
+
+  const { formatAppUpdateError } = vm.runInNewContext(
+    `(() => { ${extractFunction("formatAppUpdateError")} return { formatAppUpdateError }; })()`,
+    { URL },
+  );
+  const rawErr = '下载更新包失败：Get "https://release-assets.githubusercontent.com/github-production-release-asset/123456/9515b896b4de?sp=r&sv=2018-11-09&jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9&response-content-disposition=attachment%3B%20filename%3DSanTianShell-0.1.62-Windows-x64.zip": read tcp 172.19.0.1:42694->198.18.1.154:443: wsarecv: An existing connection was forcibly closed by the remote host.';
+  const formatted = formatAppUpdateError(rawErr);
+
+  assert.equal(formatted.includes("jwt="), false);
+  assert.equal(formatted.includes("response-content-disposition"), false);
+  assert.match(formatted, /release-assets\.githubusercontent\.com/);
+  assert.match(formatted, /连接被远端重置/);
+});

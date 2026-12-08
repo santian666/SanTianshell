@@ -3,8 +3,10 @@ package main
 import (
 	"archive/zip"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -187,5 +189,20 @@ func TestCheckUpdateFallsBackToWebRedirectWhenAPIFails(t *testing.T) {
 	wantAsset := "SanTianShell-9.9.9-Windows-x64.zip"
 	if info.AssetName != wantAsset || !strings.HasSuffix(info.DownloadURL, "/releases/download/v9.9.9/"+wantAsset) {
 		t.Fatalf("unexpected fallback asset/url: name=%q url=%q", info.AssetName, info.DownloadURL)
+	}
+}
+
+func TestSanitizeUpdateErrorStripsLongSignedQuery(t *testing.T) {
+	uerr := &url.Error{
+		Op:  "Get",
+		URL: "https://release-assets.githubusercontent.com/github-production-release-asset/111/222/SanTianShell.zip?sp=r&jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9",
+		Err: errors.New("connection reset by peer"),
+	}
+	got := sanitizeUpdateError(uerr).Error()
+	if strings.Contains(got, "jwt=") || strings.Contains(got, "sp=r") {
+		t.Fatalf("expected signed query parameters stripped, got: %s", got)
+	}
+	if !strings.Contains(got, "release-assets.githubusercontent.com") {
+		t.Fatalf("expected host retained in sanitized error, got: %s", got)
 	}
 }
