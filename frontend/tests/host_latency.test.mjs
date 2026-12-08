@@ -136,7 +136,9 @@ test("端口限速弹窗具备统一顶栏、10000-60000默认范围与行内调
   assert.doesNotMatch(nodeMain, /plHeaderBadge|plDefaultRateInput|plSaveBoundsBtn|plSyncPresetChips/);
   assert.match(nodeHtml, /id="plUpgradeBtn"[^>]*>升级<\/button>/);
   assert.match(nodeHtml, /id="plAutoRefresh"\s+type="checkbox"\s+checked\s*\/>\s*自动刷新\(1s\)/);
+  assert.match(nodeHtml, /id="plSortByTraffic"\s+type="checkbox"\s+checked\s*\/>\s*按实时流量排序/);
   assert.match(nodeMain, /const PORT_LIMIT_AUTO_REFRESH_MS = 1000;/);
+  assert.match(nodeMain, /isPortLimitModalActivelyVisible\(/);
   assert.match(nodeMain, /schedulePortLimitAutoRefresh\(/);
   assert.match(nodeMain, /api\.UpgradePortLimit\(alias\)/);
   assert.match(nodeMain, /on\("plUpgradeBtn",\s*"click",\s*upgradePortLimitFromModal\)/);

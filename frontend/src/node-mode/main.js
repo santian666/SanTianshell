@@ -2862,6 +2862,16 @@ function stopPortLimitAutoRefresh(resetCheckbox = true) {
   if (resetCheckbox && el("plAutoRefresh")) el("plAutoRefresh").checked = false;
 }
 
+function isPortLimitModalActivelyVisible() {
+  const modal = el("portLimitModal");
+  if (!modal || modal.classList.contains("hidden") || !portLimitState.alias) return false;
+  if (document.hidden || hostWindow.document?.hidden) return false;
+  if (window.frameElement && typeof window.frameElement.closest === "function" && window.frameElement.closest(".hidden")) {
+    return false;
+  }
+  return true;
+}
+
 function schedulePortLimitAutoRefresh(delayMs = PORT_LIMIT_AUTO_REFRESH_MS) {
   if (portLimitAutoTimer) {
     window.clearTimeout(portLimitAutoTimer);
@@ -2874,7 +2884,7 @@ function schedulePortLimitAutoRefresh(delayMs = PORT_LIMIT_AUTO_REFRESH_MS) {
     if (!el("plAutoRefresh")?.checked || el("portLimitModal")?.classList.contains("hidden") || !portLimitState.alias) {
       return;
     }
-    if (portLimitState.status && !portLimitState.busy && !portLimitState.polling && !portLimitState.editingPort) {
+    if (isPortLimitModalActivelyVisible() && portLimitState.status && !portLimitState.busy && !portLimitState.polling && !portLimitState.editingPort) {
       await refreshPortLimitState(true).catch(() => {});
     }
     schedulePortLimitAutoRefresh(PORT_LIMIT_AUTO_REFRESH_MS);
@@ -2896,6 +2906,7 @@ function closePortLimitModal() {
 function openPortLimit(alias) {
   stopPortLimitAutoRefresh(false);
   if (el("plAutoRefresh")) el("plAutoRefresh").checked = true;
+  if (el("plSortByTraffic")) el("plSortByTraffic").checked = true;
   portLimitState.alias = alias;
   portLimitState.requestId += 1;
   portLimitState.polling = false;
