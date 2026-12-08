@@ -15,7 +15,7 @@ const (
 	portLimitInstallURL           = "https://raw.githubusercontent.com/santian666/portlimit/main/scripts/install.sh"
 	portLimitSocketPath           = "/run/portlimit/portlimit.sock"
 	portLimitBinaryPath           = "/usr/local/bin/portlimit"
-	portLimitRecommendedVersion   = "1.0.3"
+	portLimitRecommendedVersion   = "1.0.7"
 	portLimitMinNonZeroBps        = 10 * 1_000
 	portLimitMaxRateBps           = 100 * 1_000_000_000
 	portLimitMaxRangeOverrideSpan = 2000
@@ -327,6 +327,8 @@ func portLimitSocketExchangeSnippet(sockExpr, payloadB64 string) string {
 	return fmt.Sprintf(`SOCK=%s; PAYLOAD='%s'
 if [ ! -S "$SOCK" ]; then
   echo '{"ok":false,"error":"portlimit 后台服务未运行（socket 不存在）"}'
+elif command -v socat >/dev/null 2>&1; then
+  printf '%%s' "$PAYLOAD" | base64 -d | socat -t 6 - "UNIX-CONNECT:$SOCK" 2>/dev/null || echo '{"ok":false,"error":"连接 portlimit 后台服务失败"}'
 elif command -v python3 >/dev/null 2>&1; then
   python3 - "$SOCK" "$PAYLOAD" <<'PY' || echo '{"ok":false,"error":"连接 portlimit 后台服务失败"}'
 import base64, json, socket, sys
@@ -351,8 +353,6 @@ try:
 except Exception as e:
     print(json.dumps({"ok": False, "error": str(e)}))
 PY
-elif command -v socat >/dev/null 2>&1; then
-  printf '%%s' "$PAYLOAD" | base64 -d | socat -t 6 - "UNIX-CONNECT:$SOCK" 2>/dev/null || echo '{"ok":false,"error":"连接 portlimit 后台服务失败"}'
 elif command -v perl >/dev/null 2>&1; then
   perl -MIO::Socket::UNIX -MMIME::Base64 -e 'my $s=IO::Socket::UNIX->new(Type=>SOCK_STREAM(),Peer=>$ARGV[0]) or do { print "{\"ok\":false,\"error\":\"$!\"}\n"; exit 0; }; print $s decode_base64($ARGV[1]); local $/; my $r=<$s>; print(defined($r)&&length($r)?$r:"{\"ok\":false,\"error\":\"empty\"}\n");' "$SOCK" "$PAYLOAD"
 elif command -v nc >/dev/null 2>&1; then
@@ -373,10 +373,14 @@ func buildPortLimitProbeCommand() string {
 	statusB64 := base64.StdEncoding.EncodeToString([]byte("{\"action\":\"status\"}\n"))
 	return fmt.Sprintf(`INSTALLED=0
 if [ -x %s ]; then INSTALLED=1; fi
-ACTIVE=0
-if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet portlimit.service 2>/dev/null; then ACTIVE=1; fi
 SOCK_OK=0
 if [ -S %s ]; then SOCK_OK=1; fi
+ACTIVE=0
+if [ "$SOCK_OK" = "1" ]; then
+  ACTIVE=1
+elif [ "$INSTALLED" = "1" ] && command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet portlimit.service 2>/dev/null; then
+  ACTIVE=1
+fi
 printf '__PL_META__installed=%%s;active=%%s;sock=%%s\n' "$INSTALLED" "$ACTIVE" "$SOCK_OK"
 if [ "$SOCK_OK" = "1" ]; then
   printf '__PL_JSON__'

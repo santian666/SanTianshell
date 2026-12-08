@@ -2725,10 +2725,12 @@ function openNodes(alias) {
 }
 
 let portLimitAutoTimer = 0;
+const PORT_LIMIT_AUTO_REFRESH_MS = 1000;
 const portLimitState = {
   alias: "",
   requestId: 0,
   busy: false,
+  polling: false,
   tab: "ports",
   editingPort: 0,
   drawerTouched: false,
@@ -2852,18 +2854,38 @@ function plSetTab(tab) {
   }
 }
 
-function stopPortLimitAutoRefresh() {
+function stopPortLimitAutoRefresh(resetCheckbox = true) {
   if (portLimitAutoTimer) {
-    window.clearInterval(portLimitAutoTimer);
+    window.clearTimeout(portLimitAutoTimer);
     portLimitAutoTimer = 0;
   }
-  if (el("plAutoRefresh")) el("plAutoRefresh").checked = false;
+  if (resetCheckbox && el("plAutoRefresh")) el("plAutoRefresh").checked = false;
+}
+
+function schedulePortLimitAutoRefresh(delayMs = PORT_LIMIT_AUTO_REFRESH_MS) {
+  if (portLimitAutoTimer) {
+    window.clearTimeout(portLimitAutoTimer);
+    portLimitAutoTimer = 0;
+  }
+  if (!el("plAutoRefresh")?.checked) return;
+  if (el("portLimitModal")?.classList.contains("hidden") || !portLimitState.alias) return;
+  portLimitAutoTimer = window.setTimeout(async () => {
+    portLimitAutoTimer = 0;
+    if (!el("plAutoRefresh")?.checked || el("portLimitModal")?.classList.contains("hidden") || !portLimitState.alias) {
+      return;
+    }
+    if (portLimitState.status && !portLimitState.busy && !portLimitState.polling && !portLimitState.editingPort) {
+      await refreshPortLimitState(true).catch(() => {});
+    }
+    schedulePortLimitAutoRefresh(PORT_LIMIT_AUTO_REFRESH_MS);
+  }, delayMs);
 }
 
 function closePortLimitModal() {
-  stopPortLimitAutoRefresh();
+  stopPortLimitAutoRefresh(true);
   portLimitState.requestId += 1;
   portLimitState.alias = "";
+  portLimitState.polling = false;
   portLimitState.editingPort = 0;
   portLimitState.drawerTouched = false;
   portLimitState.status = null;
@@ -2872,9 +2894,11 @@ function closePortLimitModal() {
 }
 
 function openPortLimit(alias) {
-  stopPortLimitAutoRefresh();
+  stopPortLimitAutoRefresh(false);
+  if (el("plAutoRefresh")) el("plAutoRefresh").checked = true;
   portLimitState.alias = alias;
   portLimitState.requestId += 1;
+  portLimitState.polling = false;
   portLimitState.editingPort = 0;
   portLimitState.drawerTouched = false;
   portLimitState.status = null;
@@ -2898,7 +2922,9 @@ function openPortLimit(alias) {
 async function refreshPortLimitState(silent = false) {
   const alias = portLimitState.alias;
   if (!alias) return;
+  if (silent && (portLimitState.busy || portLimitState.polling)) return;
   const reqId = ++portLimitState.requestId;
+  portLimitState.polling = true;
   if (!silent && !portLimitState.status) {
     plSwitchView("loading");
     setText("plLoadingText", `正在获取 ${alias} 的 PortLimit 状态...`);
@@ -2906,9 +2932,13 @@ async function refreshPortLimitState(silent = false) {
   try {
     const res = await api.GetPortLimitState(alias);
     if (reqId !== portLimitState.requestId || alias !== portLimitState.alias) return;
-    applyPortLimitStateResult(res);
+    if (silent && portLimitState.status && (res?.state !== "running" || !res?.status)) {
+      return;
+    }
+    applyPortLimitStateResult(res, silent);
   } catch (err) {
     if (reqId !== portLimitState.requestId || alias !== portLimitState.alias) return;
+    if (silent && portLimitState.status) return;
     const msg = frontendErrorMessage(err, "获取 PortLimit 状态失败");
     plSetHeaderStatus("连接失败", "danger");
     plUpdateInstallSteps("error");
@@ -2918,14 +2948,19 @@ async function refreshPortLimitState(silent = false) {
     el("plInstallBtn")?.classList.remove("hidden");
     el("plStartServiceBtn")?.classList.add("hidden");
     setText("plInstallStatusMsg", msg);
+  } finally {
+    portLimitState.polling = false;
   }
 }
 
-function applyPortLimitStateResult(res) {
+function applyPortLimitStateResult(res, silent = false) {
   if (res?.state === "running" && res.status) {
     portLimitState.status = res.status;
     plSwitchView("manage");
-    renderPortLimitPanel(res.status);
+    renderPortLimitPanel(res.status, silent);
+    if (!portLimitAutoTimer && el("plAutoRefresh")?.checked) {
+      schedulePortLimitAutoRefresh(PORT_LIMIT_AUTO_REFRESH_MS);
+    }
     return;
   }
   portLimitState.status = null;
@@ -3041,7 +3076,7 @@ async function startPortLimitServiceFromModal() {
   }
 }
 
-const PORT_LIMIT_MIN_RECOMMENDED_VERSION = "1.0.3";
+const PORT_LIMIT_MIN_RECOMMENDED_VERSION = "1.0.7";
 
 function plCompareSemver(left = "", right = "") {
   const parse = (raw) => String(raw || "")
@@ -3079,6 +3114,9 @@ async function upgradePortLimitFromModal() {
       portLimitState.diagnostics = null;
       plSwitchView("manage");
       renderPortLimitPanel(res.status);
+      if (!portLimitAutoTimer && el("plAutoRefresh")?.checked) {
+        schedulePortLimitAutoRefresh(PORT_LIMIT_AUTO_REFRESH_MS);
+      }
       if (portLimitState.tab === "diagnostics") {
         void loadPortLimitDiagnostics();
       }
@@ -3149,7 +3187,7 @@ async function uninstallPortLimitFromModal() {
   }
 }
 
-function renderPortLimitPanel(st) {
+function renderPortLimitPanel(st, isSilentPoll = false) {
   if (!st || !st.config) return;
   const cfg = st.config;
   const unit = cfg.display_unit || "Mbps";
@@ -3280,7 +3318,7 @@ function renderPortLimitPanel(st) {
   if (el("plModeSelect") && active !== el("plModeSelect")) el("plModeSelect").value = cfg.mode || "range";
 
   renderPortLimitWhitelist(cfg.whitelist_ports || []);
-  renderPortLimitPortsTable(st);
+  renderPortLimitPortsTable(st, isSilentPoll);
 }
 
 function renderPortLimitWhitelist(ports) {
@@ -3295,9 +3333,12 @@ function renderPortLimitWhitelist(ports) {
   )).join("");
 }
 
-function renderPortLimitPortsTable(st) {
+function renderPortLimitPortsTable(st, isSilentPoll = false) {
   const tbody = el("plPortRows");
   if (!tbody || !st) return;
+  if (isSilentPoll && !portLimitState.editingPort && document.querySelector?.("#plPortRows .pl-row-actions:hover")) {
+    return;
+  }
   const unit = st.config?.display_unit || "Mbps";
   const keyword = String(el("plPortFilter")?.value || "").trim().toLowerCase();
   const sortTraffic = Boolean(el("plSortByTraffic")?.checked);
@@ -5675,13 +5716,10 @@ on("plPauseToggleBtn", "click", () => {
   runPortLimitAction({ action: enabled ? "pause" : "resume" });
 });
 on("plAutoRefresh", "change", () => {
-  if (portLimitAutoTimer) { window.clearInterval(portLimitAutoTimer); portLimitAutoTimer = 0; }
   if (el("plAutoRefresh")?.checked) {
-    portLimitAutoTimer = window.setInterval(() => {
-      if (!el("portLimitModal")?.classList.contains("hidden") && portLimitState.status && !portLimitState.busy && !portLimitState.editingPort) {
-        refreshPortLimitState(true).catch(() => {});
-      }
-    }, 3000);
+    schedulePortLimitAutoRefresh(150);
+  } else {
+    stopPortLimitAutoRefresh(false);
   }
 });
 document.querySelectorAll("#plTabs .debug-tab").forEach((btn) => {
