@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,14 +18,17 @@ import (
 	"syscall"
 	"time"
 
+	"santianshell/internal/remote"
+
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 const (
-	defaultAppUpdateRepo   = "santian666/SanTianShell"
+	defaultAppUpdateRepo   = "santian666/SanTianshell"
 	defaultGitHubAPIBase   = "https://api.github.com"
+	defaultGitHubWebBase   = "https://github.com"
 	updateRestartArg       = "--update-restart"
-	appUpdateCheckTimeout  = 15 * time.Second
+	appUpdateCheckTimeout  = 12 * time.Second
 	appUpdateDownloadLimit = 300 * 1024 * 1024
 	appUpdateMaxZipFiles   = 1000
 	appUpdateMaxFileBytes  = 200 * 1024 * 1024
@@ -56,6 +61,7 @@ type AppUpdateManager struct {
 	mu          sync.Mutex
 	repo        string
 	apiBaseURL  string
+	webBaseURL  string
 	lastInfo    *AppUpdateInfo
 	lastCheckAt time.Time
 	isUpdating  bool
@@ -65,12 +71,62 @@ func newAppUpdateManager() *AppUpdateManager {
 	return &AppUpdateManager{
 		repo:       defaultAppUpdateRepo,
 		apiBaseURL: defaultGitHubAPIBase,
+		webBaseURL: defaultGitHubWebBase,
 	}
 }
 
+func isLoopbackUpdateHost(host string) bool {
+	h := strings.TrimSpace(host)
+	if splitHost, _, err := net.SplitHostPort(h); err == nil {
+		h = splitHost
+	}
+	h = strings.Trim(h, "[]")
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
+}
+
+func resolveUpdateProxy(req *http.Request) (*url.URL, error) {
+	if req == nil || req.URL == nil || isLoopbackUpdateHost(req.URL.Host) {
+		return nil, nil
+	}
+	if envProxy, err := http.ProxyFromEnvironment(req); err != nil || envProxy != nil {
+		return envProxy, err
+	}
+	sys := remote.ReadSystemProxy()
+	if !sys.Enabled || strings.TrimSpace(sys.Host) == "" || sys.Port <= 0 {
+		return nil, nil
+	}
+	scheme := strings.ToLower(strings.TrimSpace(sys.Scheme))
+	switch scheme {
+	case "socks5", "socks5h", "http", "https":
+	case "socks":
+		scheme = "socks5"
+	default:
+		scheme = "http"
+	}
+	return &url.URL{
+		Scheme: scheme,
+		Host:   net.JoinHostPort(strings.TrimSpace(sys.Host), strconv.Itoa(sys.Port)),
+	}, nil
+}
+
 func newUpdateHTTPClient(timeout time.Duration) *http.Client {
+	return newUpdateHTTPClientWithProxy(timeout, true)
+}
+
+func newUpdateHTTPClientWithProxy(timeout time.Duration, useProxy bool) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = http.ProxyFromEnvironment
+	transport.DisableKeepAlives = true
+	if useProxy {
+		transport.Proxy = resolveUpdateProxy
+	} else {
+		transport.Proxy = nil
+	}
 	return &http.Client{Timeout: timeout, Transport: transport}
 }
 
@@ -135,41 +191,7 @@ func selectUpdateZipAsset(assets []githubReleaseAsset) (githubReleaseAsset, bool
 	return githubReleaseAsset{}, false
 }
 
-func (m *AppUpdateManager) CheckUpdate() (*AppUpdateInfo, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	base := strings.TrimRight(m.apiBaseURL, "/")
-	if base == "" {
-		base = defaultGitHubAPIBase
-	}
-	apiURL := fmt.Sprintf("%s/repos/%s/releases/latest", base, m.repo)
-	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "SanTianShell/"+appVersion)
-	req.Header.Set("Accept", "application/vnd.github+json")
-
-	client := newUpdateHTTPClient(appUpdateCheckTimeout)
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("检查更新失败，无法连接 GitHub：%w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, errors.New("未找到已发布的 Release（仓库尚未发布版本）")
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub API 返回异常状态码 %d", resp.StatusCode)
-	}
-
-	var release githubLatestRelease
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 2*1024*1024)).Decode(&release); err != nil {
-		return nil, fmt.Errorf("解析更新信息失败：%w", err)
-	}
-
+func (m *AppUpdateManager) buildUpdateInfo(release githubLatestRelease) *AppUpdateInfo {
 	latestVer := strings.TrimPrefix(strings.TrimSpace(release.TagName), "v")
 	curVer := strings.TrimPrefix(strings.TrimSpace(appVersion), "v")
 	asset, hasZip := selectUpdateZipAsset(release.Assets)
@@ -190,10 +212,175 @@ func (m *AppUpdateManager) CheckUpdate() (*AppUpdateInfo, error) {
 	} else {
 		info.Status = "already_latest"
 	}
+	return info
+}
 
-	m.lastInfo = info
-	m.lastCheckAt = time.Now()
-	return info, nil
+func (m *AppUpdateManager) fetchLatestViaAPI(apiURL string, useProxy bool) (*githubLatestRelease, int, error) {
+	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("User-Agent", "SanTianShell/"+appVersion)
+	req.Header.Set("Accept", "application/vnd.github+json")
+
+	client := newUpdateHTTPClientWithProxy(appUpdateCheckTimeout, useProxy)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, resp.StatusCode, fmt.Errorf("GitHub API 返回异常状态码 %d", resp.StatusCode)
+	}
+	var release githubLatestRelease
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2*1024*1024)).Decode(&release); err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("解析更新信息失败：%w", err)
+	}
+	return &release, http.StatusOK, nil
+}
+
+// fetchLatestViaWebRedirect 通过 github.com/<repo>/releases/latest 的 302 Location 头解析最新版本号，
+// 避开 api.github.com 在 TUN Fake-IP 或共享代理出口下的连接重置（wsarecv）与 403 频率限制。
+func (m *AppUpdateManager) fetchLatestViaWebRedirect(webBase string, useProxy bool) (*githubLatestRelease, error) {
+	base := strings.TrimRight(webBase, "/")
+	if base == "" {
+		base = defaultGitHubWebBase
+	}
+	latestURL := fmt.Sprintf("%s/%s/releases/latest", base, m.repo)
+	req, err := http.NewRequest(http.MethodGet, latestURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "SanTianShell/"+appVersion)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml")
+
+	var capturedTag string
+	client := newUpdateHTTPClientWithProxy(appUpdateCheckTimeout, useProxy)
+	client.CheckRedirect = func(nextReq *http.Request, via []*http.Request) error {
+		if len(via) >= 6 {
+			return errors.New("重定向次数过多")
+		}
+		if tag := extractTagFromReleasePath(nextReq.URL.Path); tag != "" {
+			capturedTag = tag
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if capturedTag == "" {
+		if loc := strings.TrimSpace(resp.Header.Get("Location")); loc != "" {
+			if parsed, perr := url.Parse(loc); perr == nil {
+				capturedTag = extractTagFromReleasePath(parsed.Path)
+			} else {
+				capturedTag = extractTagFromReleasePath(loc)
+			}
+		}
+	}
+	if capturedTag == "" && resp.Request != nil && resp.Request.URL != nil {
+		capturedTag = extractTagFromReleasePath(resp.Request.URL.Path)
+	}
+	if capturedTag == "" {
+		return nil, fmt.Errorf("未能从 GitHub Releases 重定向解析版本号（HTTP %d）", resp.StatusCode)
+	}
+
+	ver := strings.TrimPrefix(capturedTag, "v")
+	assetName := fmt.Sprintf("SanTianShell-%s-Windows-x64.zip", ver)
+	downloadURL := fmt.Sprintf("%s/%s/releases/download/%s/%s", base, m.repo, url.PathEscape(capturedTag), url.PathEscape(assetName))
+	return &githubLatestRelease{
+		TagName: capturedTag,
+		Name:    capturedTag,
+		Assets: []githubReleaseAsset{
+			{
+				Name:               assetName,
+				BrowserDownloadURL: downloadURL,
+			},
+		},
+	}, nil
+}
+
+func extractTagFromReleasePath(rawPath string) string {
+	const marker = "/releases/tag/"
+	idx := strings.Index(rawPath, marker)
+	if idx < 0 {
+		return ""
+	}
+	rest := strings.Trim(rawPath[idx+len(marker):], "/")
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		rest = rest[:slash]
+	}
+	decoded, err := url.PathUnescape(rest)
+	if err == nil && strings.TrimSpace(decoded) != "" {
+		return strings.TrimSpace(decoded)
+	}
+	return strings.TrimSpace(rest)
+}
+
+func (m *AppUpdateManager) CheckUpdate() (*AppUpdateInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	base := strings.TrimRight(m.apiBaseURL, "/")
+	if base == "" {
+		base = defaultGitHubAPIBase
+	}
+	apiURL := fmt.Sprintf("%s/repos/%s/releases/latest", base, m.repo)
+
+	var lastErr error
+	// 1. 优先请求 GitHub API（自动重试 + 系统代理与环境直连双路尝试，抵御 TUN 节点瞬断）。
+	for _, attempt := range []struct {
+		useProxy bool
+		delay    time.Duration
+	}{
+		{useProxy: true, delay: 0},
+		{useProxy: true, delay: 300 * time.Millisecond},
+		{useProxy: false, delay: 200 * time.Millisecond},
+	} {
+		if attempt.delay > 0 {
+			time.Sleep(attempt.delay)
+		}
+		release, status, err := m.fetchLatestViaAPI(apiURL, attempt.useProxy)
+		if err == nil && release != nil {
+			info := m.buildUpdateInfo(*release)
+			m.lastInfo = info
+			m.lastCheckAt = time.Now()
+			return info, nil
+		}
+		if status == http.StatusNotFound {
+			return nil, errors.New("未找到已发布的 Release（仓库尚未发布版本）")
+		}
+		lastErr = err
+		// 本地单测服务（127.0.0.1）无需多次回退等待
+		if u, perr := url.Parse(apiURL); perr == nil && isLoopbackUpdateHost(u.Host) {
+			break
+		}
+	}
+
+	// 2. 当 api.github.com 被代理节点重置（wsarecv）或触发 403 限流时，自动回退到 github.com Releases 302 标签检测。
+	webBase := strings.TrimRight(m.webBaseURL, "/")
+	canFallbackWeb := webBase != "" && (base == defaultGitHubAPIBase || webBase != defaultGitHubWebBase)
+	if canFallbackWeb {
+		for _, useProxy := range []bool{true, false} {
+			release, err := m.fetchLatestViaWebRedirect(webBase, useProxy)
+			if err == nil && release != nil {
+				info := m.buildUpdateInfo(*release)
+				m.lastInfo = info
+				m.lastCheckAt = time.Now()
+				return info, nil
+			}
+			if u, perr := url.Parse(webBase); perr == nil && isLoopbackUpdateHost(u.Host) {
+				break
+			}
+		}
+	}
+
+	return nil, fmt.Errorf("检查更新失败，无法连接 GitHub：%w", lastErr)
 }
 
 type updateProgressWriter struct {
@@ -259,14 +446,38 @@ func isValidUpdateZip(zipPath string, expectedSize int64) bool {
 }
 
 func downloadUpdateAsset(downloadURL, destPath string, expectedSize int64, onProgress func(downloaded, total int64, speed string, percent float64)) error {
-	return downloadUpdateAssetAttempt(downloadURL, destPath, expectedSize, onProgress, true)
+	var lastErr error
+	isLocal := false
+	if parsed, err := url.Parse(downloadURL); err == nil && isLoopbackUpdateHost(parsed.Host) {
+		isLocal = true
+	}
+	maxAttempts := 3
+	if isLocal {
+		maxAttempts = 1
+	}
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
+		}
+		useProxy := attempt < 2
+		if err := downloadUpdateAssetAttemptWithClient(downloadURL, destPath, expectedSize, onProgress, true, useProxy); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
+	}
+	return lastErr
 }
 
 func downloadUpdateAssetAttempt(downloadURL, destPath string, expectedSize int64, onProgress func(downloaded, total int64, speed string, percent float64), allowRangeRetry bool) error {
+	return downloadUpdateAssetAttemptWithClient(downloadURL, destPath, expectedSize, onProgress, allowRangeRetry, true)
+}
+
+func downloadUpdateAssetAttemptWithClient(downloadURL, destPath string, expectedSize int64, onProgress func(downloaded, total int64, speed string, percent float64), allowRangeRetry bool, useProxy bool) error {
 	var existingSize int64
 	if allowRangeRetry {
 		if fi, err := os.Stat(destPath); err == nil && fi.Size() > 0 {
-			if expectedSize > 0 && fi.Size() < expectedSize {
+			if expectedSize <= 0 || fi.Size() < expectedSize {
 				existingSize = fi.Size()
 			} else if expectedSize > 0 && fi.Size() > expectedSize {
 				_ = os.Remove(destPath)
@@ -283,7 +494,7 @@ func downloadUpdateAssetAttempt(downloadURL, destPath string, expectedSize int64
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", existingSize))
 	}
 
-	client := newUpdateHTTPClient(10 * time.Minute)
+	client := newUpdateHTTPClientWithProxy(10*time.Minute, useProxy)
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("下载更新包失败：%w", err)
@@ -295,7 +506,7 @@ func downloadUpdateAssetAttempt(downloadURL, destPath string, expectedSize int64
 			return errors.New("下载服务器持续返回 416 Range Not Satisfiable")
 		}
 		_ = os.Remove(destPath)
-		return downloadUpdateAssetAttempt(downloadURL, destPath, expectedSize, onProgress, false)
+		return downloadUpdateAssetAttemptWithClient(downloadURL, destPath, expectedSize, onProgress, false, useProxy)
 	}
 
 	var out *os.File

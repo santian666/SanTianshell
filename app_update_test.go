@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -50,7 +51,7 @@ func TestAppUpdateCheckAndValidateZip(t *testing.T) {
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/repos/santian666/SanTianShell/releases/latest" {
+		if !strings.EqualFold(r.URL.Path, "/repos/santian666/SanTianShell/releases/latest") {
 			http.NotFound(w, r)
 			return
 		}
@@ -152,5 +153,39 @@ func TestHasUpdateRestartArg(t *testing.T) {
 	}
 	if !hasUpdateRestartArg([]string{"--foo", updateRestartArg}) {
 		t.Fatalf("expected true when %q present", updateRestartArg)
+	}
+}
+
+func TestCheckUpdateFallsBackToWebRedirectWhenAPIFails(t *testing.T) {
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 模拟 api.github.com 发生代理连接中断或 403 限流
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer apiSrv.Close()
+
+	webSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.EqualFold(r.URL.Path, "/santian666/SanTianshell/releases/latest"):
+			http.Redirect(w, r, "/santian666/SanTianshell/releases/tag/v9.9.9", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer webSrv.Close()
+
+	mgr := newAppUpdateManager()
+	mgr.apiBaseURL = apiSrv.URL
+	mgr.webBaseURL = webSrv.URL
+
+	info, err := mgr.CheckUpdate()
+	if err != nil {
+		t.Fatalf("expected web 302 fallback to succeed when API fails, got error: %v", err)
+	}
+	if !info.Available || info.LatestVersion != "v9.9.9" {
+		t.Fatalf("unexpected fallback update info: %+v", info)
+	}
+	wantAsset := "SanTianShell-9.9.9-Windows-x64.zip"
+	if info.AssetName != wantAsset || !strings.HasSuffix(info.DownloadURL, "/releases/download/v9.9.9/"+wantAsset) {
+		t.Fatalf("unexpected fallback asset/url: name=%q url=%q", info.AssetName, info.DownloadURL)
 	}
 }
