@@ -20,6 +20,8 @@ export function BatchDeleteNodes(arg1:string,arg2:Array<string>):Promise<core.Op
 
 export function CancelProxyDetect():Promise<void>;
 
+export function CheckAllJSON(arg1:string,arg2:string):Promise<core.CommandResult>;
+
 export function ClearHealthStatus(arg1:string):Promise<number>;
 
 export function ClearNodeConnections(arg1:string):Promise<number>;
@@ -47,6 +49,8 @@ export function DeleteVPS(arg1:string):Promise<void>;
 export function DeploySingbox(arg1:string):Promise<core.CommandResult>;
 
 export function DetectVPSIPs(arg1:string):Promise<core.VPSIPList>;
+
+export function ExecutePortLimitAction(arg1:string,arg2:core.PortLimitActionRequest):Promise<core.PortLimitActionResponse>;
 
 export function ExportAllJSONToFile(arg1:string):Promise<string>;
 
@@ -86,6 +90,8 @@ export function GetNodes(arg1:string):Promise<Array<core.NodeSummary>>;
 
 export function GetOverview():Promise<core.Overview>;
 
+export function GetPortLimitState(arg1:string):Promise<core.PortLimitState>;
+
 export function GetRuleGroups():Promise<Array<core.RuleGroup>>;
 
 export function GetSingboxLog(arg1:string,arg2:number):Promise<core.CommandResult>;
@@ -98,9 +104,17 @@ export function ImportAllJSONAndDeploy(arg1:string,arg2:string):Promise<core.Com
 
 export function ImportNodeConnections(arg1:string):Promise<core.ImportResult>;
 
+export function InitTrafficCounter(arg1:string):Promise<core.CommandResult>;
+
+export function InstallPortLimit(arg1:string):Promise<core.PortLimitState>;
+
 export function MigrateBackup(arg1:string,arg2:string):Promise<core.CommandResult>;
 
 export function ModifyNodeOutbounds(arg1:string,arg2:Array<string>,arg3:string,arg4:string):Promise<core.OperationResult>;
+
+export function PreviewBackupDiff(arg1:string,arg2:string):Promise<core.BackupDiffPreview>;
+
+export function PreviewModifyNodeOutbounds(arg1:string,arg2:Array<string>,arg3:string,arg4:string):Promise<core.ModifyOutboundPreview>;
 
 export function QueryAllOutboundIP(arg1:string):Promise<Array<core.OutboundIPResult>>;
 
@@ -160,11 +174,17 @@ export function SaveVPS(arg1:core.VPS):Promise<void>;
 
 export function SearchNodeConnections(arg1:string,arg2:number):Promise<Array<core.NodeConnectionRecord>>;
 
+export function StartPortLimitService(arg1:string):Promise<core.PortLimitState>;
+
 export function SyncAllJSON(arg1:string):Promise<core.CommandResult>;
 
 export function TestProxyNodes(arg1:core.ProxyDetectRequest):Promise<Array<core.ProxyDetectResult>>;
 
 export function TestTCP(arg1:string,arg2:number):Promise<core.CheckResult>;
+
+export function UninstallPortLimit(arg1:string):Promise<core.CommandResult>;
+
+export function UpgradePortLimit(arg1:string):Promise<core.PortLimitState>;
 
 export function UploadAllJSON(arg1:string):Promise<core.CommandResult>;
 

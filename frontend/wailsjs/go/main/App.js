@@ -14,24 +14,16 @@ export function ApproveAIAgent(arg1, arg2, arg3) {
   return window['go']['main']['App']['ApproveAIAgent'](arg1, arg2, arg3);
 }
 
+export function BatchSetHostsProxy(arg1, arg2) {
+  return window['go']['main']['App']['BatchSetHostsProxy'](arg1, arg2);
+}
+
 export function BeginQueue(arg1) {
   return window['go']['main']['App']['BeginQueue'](arg1);
 }
 
 export function CheckAppUpdate() {
   return window['go']['main']['App']['CheckAppUpdate']();
-}
-
-export function GetSystemProxy() {
-  return window['go']['main']['App']['GetSystemProxy']();
-}
-
-export function SetProxyMode(arg1) {
-  return window['go']['main']['App']['SetProxyMode'](arg1);
-}
-
-export function BatchSetHostsProxy(arg1, arg2) {
-  return window['go']['main']['App']['BatchSetHostsProxy'](arg1, arg2);
 }
 
 export function CheckConnectedHostLatency(arg1, arg2) {
@@ -58,16 +50,12 @@ export function ClearAIAgentChat(arg1) {
   return window['go']['main']['App']['ClearAIAgentChat'](arg1);
 }
 
-export function CloseRDP(arg1) {
-  return window['go']['main']['App']['CloseRDP'](arg1);
-}
-
 export function CloseHostRDP(arg1) {
   return window['go']['main']['App']['CloseHostRDP'](arg1);
 }
 
-export function FocusHostRDP(arg1) {
-  return window['go']['main']['App']['FocusHostRDP'](arg1);
+export function CloseRDP(arg1) {
+  return window['go']['main']['App']['CloseRDP'](arg1);
 }
 
 export function CloseTerminal(arg1) {
@@ -154,6 +142,10 @@ export function FinishQueue(arg1) {
   return window['go']['main']['App']['FinishQueue'](arg1);
 }
 
+export function FocusHostRDP(arg1) {
+  return window['go']['main']['App']['FocusHostRDP'](arg1);
+}
+
 export function GetAppInfo() {
   return window['go']['main']['App']['GetAppInfo']();
 }
@@ -188,6 +180,10 @@ export function GetSSHSessionLogStatus(arg1) {
 
 export function GetSettings() {
   return window['go']['main']['App']['GetSettings']();
+}
+
+export function GetSystemProxy() {
+  return window['go']['main']['App']['GetSystemProxy']();
 }
 
 export function ImportHosts() {
@@ -328,6 +324,10 @@ export function SetHostCountry(arg1, arg2) {
 
 export function SetHostStarred(arg1, arg2) {
   return window['go']['main']['App']['SetHostStarred'](arg1, arg2);
+}
+
+export function SetProxyMode(arg1) {
+  return window['go']['main']['App']['SetProxyMode'](arg1);
 }
 
 export function SetSSHSessionLogging(arg1, arg2) {

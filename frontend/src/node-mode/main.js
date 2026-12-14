@@ -761,8 +761,12 @@ function closeConfirmModal(value = false) {
 
 async function copyText(text, message = "已复制") {
   if (!text) return showToast("没有可复制的内容");
-  if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
-  else {
+  const wailsClip = (hostWindow.runtime || window.runtime)?.ClipboardSetText;
+  if (typeof wailsClip === "function") {
+    await wailsClip(text);
+  } else if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+  } else {
     const input = document.createElement("textarea");
     input.value = text;
     document.body.appendChild(input);
@@ -771,6 +775,38 @@ async function copyText(text, message = "已复制") {
     input.remove();
   }
   showToast(message);
+}
+
+function setPasswordEyeVisible(inputId, visible) {
+  const input = el(inputId);
+  if (!input) return;
+  input.type = visible ? "text" : "password";
+  document.querySelectorAll(`[data-eye-target="${inputId}"]`).forEach((btn) => {
+    btn.classList.toggle("visible", visible);
+    btn.setAttribute("aria-pressed", String(visible));
+    btn.setAttribute("aria-label", visible ? "隐藏密码" : "查看密码");
+    btn.title = visible ? "点击隐藏密码" : "点击查看完整密码";
+  });
+}
+
+function setupPasswordEyeBoxes() {
+  document.querySelectorAll("[data-eye-target]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const targetId = btn.dataset.eyeTarget;
+      const input = el(targetId);
+      if (!input) return;
+      const nextVisible = input.type === "password";
+      setPasswordEyeVisible(targetId, nextVisible);
+      input.focus({ preventScroll: true });
+    });
+  });
+  document.querySelectorAll("[data-copy-target]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const input = el(btn.dataset.copyTarget);
+      if (!input || !input.value) return showToast("当前密码为空");
+      await copyText(input.value, "密码已复制");
+    });
+  });
 }
 
 function openMiddleLog(text = "准备执行...") {
@@ -2106,6 +2142,7 @@ function openModal(vps) {
   el("vpsUsername").value = vps?.username || "root";
   el("vpsCountryCode").value = vps?.countryCode && vps.countryCode !== "--" ? vps.countryCode : "";
   el("vpsPassword").value = vps?.password || "";
+  setPasswordEyeVisible("vpsPassword", false);
   el("vpsAuthMethod").value = vps?.key_path ? "key" : "password";
   el("vpsDomain").value = vps?.domain || "";
   el("vpsMiddleDomain").value = vps?.middle_domain || "";
@@ -5436,6 +5473,7 @@ async function clearHealth() {
 document.querySelectorAll(".nav-item").forEach((btn) => btn.addEventListener("click", () => setView(btn.dataset.view)));
 setupFilterCombos();
 setupMiddleHistoryCombos();
+setupPasswordEyeBoxes();
 on("reloadBtn", "click", refreshAllStatus);
 on("addVpsBtn", "click", () => openModal());
 on("vpsCountryFilter", "change", renderVPS);

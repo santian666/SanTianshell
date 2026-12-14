@@ -277,3 +277,17 @@ test("在线更新弹窗具备 minmax(0, 1fr) 防溢出布局并自动剥离超�
   assert.match(formatted, /release-assets\.githubusercontent\.com/);
   assert.match(formatted, /连接被远端重置/);
 });
+
+test("中转设置与主机配置密码框均配备眼睛查看切换与一键复制完整密码按钮", () => {
+  const nodeHtml = readFileSync(fileURLToPath(new URL("../src/node-mode/index.html", import.meta.url)), "utf8");
+  const nodeMain = readFileSync(fileURLToPath(new URL("../src/node-mode/main.js", import.meta.url)), "utf8");
+  assert.match(nodeHtml, /data-eye-target="middleRelayPassword"/);
+  assert.match(nodeHtml, /data-copy-target="middleRelayPassword"/);
+  assert.match(nodeHtml, /data-eye-target="vpsPassword"/);
+  assert.match(nodeHtml, /data-copy-target="vpsPassword"/);
+  assert.match(nodeMain, /setupPasswordEyeBoxes\(\)/);
+  assert.match(mainSource, /data-eye-target="password"/);
+  assert.match(mainSource, /data-copy-target="password"/);
+  assert.match(mainSource, /data-eye-target="proxyPassword"/);
+  assert.match(mainSource, /data-eye-target="apiKey"/);
+});

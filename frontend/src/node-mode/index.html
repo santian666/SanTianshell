@@ -229,7 +229,7 @@
             <div class="middle-config-grid">
               <label>中转网址<div class="filter-combo middle-history-combo" data-middle-history="relayUrls"><input id="middleRelayUrl" placeholder="例如：relay.example.com:443" autocomplete="off" /><button class="filter-combo-clear" type="button" aria-label="清除中转网址"></button><button class="filter-combo-toggle" type="button" aria-label="展开中转网址历史"></button><div class="filter-combo-menu hidden"></div></div></label>
               <label>账号<div class="filter-combo middle-history-combo" data-middle-history="accounts"><input id="middleRelayUsername" placeholder="必填" autocomplete="off" /><button class="filter-combo-clear" type="button" aria-label="清除账号"></button><button class="filter-combo-toggle" type="button" aria-label="展开账号历史"></button><div class="filter-combo-menu hidden"></div></div></label>
-              <label>密码<input id="middleRelayPassword" type="password" placeholder="必填" autocomplete="off" /></label>
+              <label>密码<div class="password-eye-box"><input id="middleRelayPassword" type="password" placeholder="必填" autocomplete="off" /><button class="password-eye-btn" type="button" data-eye-target="middleRelayPassword" aria-label="查看密码" aria-pressed="false" title="点击查看完整密码"></button><button class="password-copy-btn" type="button" data-copy-target="middleRelayPassword" aria-label="复制密码" title="复制完整密码"></button></div></label>
               <label>入口ID<div class="filter-combo middle-history-combo" data-middle-history="entryIds"><input id="middleEntryId" placeholder="必填，例如：7" inputmode="numeric" autocomplete="off" /><button class="filter-combo-clear" type="button" aria-label="清除入口ID"></button><button class="filter-combo-toggle" type="button" aria-label="展开入口ID历史"></button><div class="filter-combo-menu hidden"></div></div></label>
               <label>中转域名<div class="filter-combo middle-history-combo" data-middle-history="middleDomains"><input id="middleDomain" placeholder="必填，例如：relay.example.com" autocomplete="off" /><button class="filter-combo-clear" type="button" aria-label="清除中转域名"></button><button class="filter-combo-toggle" type="button" aria-label="展开中转域名历史"></button><div class="filter-combo-menu hidden"></div></div></label>
             </div>
@@ -763,7 +763,7 @@
           <div class="form-section-title">认证与域名</div>
           <div class="compact-grid">
             <label>认证方式<select id="vpsAuthMethod"><option value="password">密码认证</option><option value="key">密钥认证</option></select></label>
-            <label id="vpsPasswordField">SSH 密码<input id="vpsPassword" type="password" /></label>
+            <label id="vpsPasswordField">SSH 密码<div class="password-eye-box"><input id="vpsPassword" type="password" /><button class="password-eye-btn" type="button" data-eye-target="vpsPassword" aria-label="查看密码" aria-pressed="false" title="点击查看完整密码"></button><button class="password-copy-btn" type="button" data-copy-target="vpsPassword" aria-label="复制密码" title="复制完整密码"></button></div></label>
             <label id="vpsKeyPathField" class="hidden">SSH 私钥文件绝对路径<input id="vpsKeyPath" /></label>
             <label>入站域名<input id="vpsDomain" /></label>
             <label>中转域名<input id="vpsMiddleDomain" /></label>

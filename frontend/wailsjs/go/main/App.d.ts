@@ -10,6 +10,8 @@ export function ApplyAppUpdate():Promise<void>;
 
 export function ApproveAIAgent(arg1:string,arg2:string,arg3:boolean):Promise<void>;
 
+export function BatchSetHostsProxy(arg1:Array<string>,arg2:boolean):Promise<main.Settings>;
+
 export function BeginQueue(arg1:string):Promise<void>;
 
 export function CheckAppUpdate():Promise<main.AppUpdateInfo>;
@@ -25,6 +27,8 @@ export function CheckHostSingboxStatus(arg1:string):Promise<string>;
 export function ChmodRemotePath(arg1:string,arg2:number,arg3:string,arg4:string):Promise<void>;
 
 export function ClearAIAgentChat(arg1:string):Promise<void>;
+
+export function CloseHostRDP(arg1:string):Promise<void>;
 
 export function CloseRDP(arg1:string):Promise<void>;
 
@@ -70,6 +74,8 @@ export function FetchAIModelsByConfig(arg1:string,arg2:string):Promise<Array<str
 
 export function FinishQueue(arg1:string):Promise<void>;
 
+export function FocusHostRDP(arg1:string):Promise<boolean>;
+
 export function GetAppInfo():Promise<main.AppInfo>;
 
 export function GetInitialDirectory(arg1:string):Promise<string>;
@@ -87,6 +93,8 @@ export function GetPublicSettings():Promise<main.PublicSettings>;
 export function GetSSHSessionLogStatus(arg1:string):Promise<main.SSHSessionLogStatus>;
 
 export function GetSettings():Promise<main.Settings>;
+
+export function GetSystemProxy():Promise<remote.SystemProxyInfo>;
 
 export function ImportHosts():Promise<main.HostImportResult>;
 
@@ -157,6 +165,8 @@ export function SelectPrivateKeyFile():Promise<main.PrivateKeyImport>;
 export function SetHostCountry(arg1:string,arg2:string):Promise<main.Settings>;
 
 export function SetHostStarred(arg1:string,arg2:boolean):Promise<main.Settings>;
+
+export function SetProxyMode(arg1:string):Promise<main.Settings>;
 
 export function SetSSHSessionLogging(arg1:string,arg2:boolean):Promise<main.SSHSessionLogStatus>;
 

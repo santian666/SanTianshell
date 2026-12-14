@@ -74,6 +74,11 @@
 :root[data-shell-theme="dark"] .target-option:hover{background:#182742;border-color:#38bdf866}
 :root[data-shell-theme="dark"] .target-option.selected{color:#bae6fd;background:#182742;border-color:#3b82f6}
 :root[data-shell-theme="dark"] .filter-combo-toggle{background:#10192b;border-left-color:#334155}
+:root[data-shell-theme="dark"] .password-eye-btn,
+:root[data-shell-theme="dark"] .password-copy-btn{color:#94a3b8}
+:root[data-shell-theme="dark"] .password-eye-btn:hover,
+:root[data-shell-theme="dark"] .password-copy-btn:hover{color:#7dd3fc;background:#182742}
+:root[data-shell-theme="dark"] .password-eye-btn.visible{color:#38bdf8}
 :root[data-shell-theme="dark"] .filter-combo-toggle:hover{background:#182742}
 :root[data-shell-theme="dark"] .filter-combo-toggle::before{border-color:#94a3b8}
 :root[data-shell-theme="dark"] .filter-combo-clear::before,

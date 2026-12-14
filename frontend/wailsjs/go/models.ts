@@ -158,6 +158,36 @@ export namespace core {
 	        this.concurrency = source["concurrency"];
 	    }
 	}
+	export class BackupDiffPreview {
+	    success: boolean;
+	    message: string;
+	    sourceAlias: string;
+	    targetAlias: string;
+	    backupCount: number;
+	    currentCount: number;
+	    added: string[];
+	    removed: string[];
+	    modified: string[];
+	    bindIpWarnings?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupDiffPreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.success = source["success"];
+	        this.message = source["message"];
+	        this.sourceAlias = source["sourceAlias"];
+	        this.targetAlias = source["targetAlias"];
+	        this.backupCount = source["backupCount"];
+	        this.currentCount = source["currentCount"];
+	        this.added = source["added"];
+	        this.removed = source["removed"];
+	        this.modified = source["modified"];
+	        this.bindIpWarnings = source["bindIpWarnings"];
+	    }
+	}
 	export class BackupFile {
 	    name: string;
 	    path: string;
@@ -631,11 +661,68 @@ export namespace core {
 		    return a;
 		}
 	}
+	export class ModifyOutboundChange {
+	    fileName: string;
+	    tag: string;
+	    port: number;
+	    oldOutbound: string;
+	    newOutbound: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ModifyOutboundChange(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.fileName = source["fileName"];
+	        this.tag = source["tag"];
+	        this.port = source["port"];
+	        this.oldOutbound = source["oldOutbound"];
+	        this.newOutbound = source["newOutbound"];
+	    }
+	}
+	export class ModifyOutboundPreview {
+	    success: boolean;
+	    message: string;
+	    changes: ModifyOutboundChange[];
+	    unmatched?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ModifyOutboundPreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.success = source["success"];
+	        this.message = source["message"];
+	        this.changes = this.convertValues(source["changes"], ModifyOutboundChange);
+	        this.unmatched = source["unmatched"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class MultiIPNodeRequest {
 	    vpsAlias: string;
 	    groupName: string;
 	    inboundProtocol: string;
 	    startPort: number;
+	    includeIpv6?: boolean;
 	    realitySni: string;
 	    ips: string[];
 	
@@ -649,6 +736,7 @@ export namespace core {
 	        this.groupName = source["groupName"];
 	        this.inboundProtocol = source["inboundProtocol"];
 	        this.startPort = source["startPort"];
+	        this.includeIpv6 = source["includeIpv6"];
 	        this.realitySni = source["realitySni"];
 	        this.ips = source["ips"];
 	    }
@@ -920,6 +1008,418 @@ export namespace core {
 		}
 	}
 	
+	export class PortLimitActionRequest {
+	    action: string;
+	    port?: number;
+	    port_start?: number;
+	    port_end?: number;
+	    rate_bps?: number;
+	    rate_text?: string;
+	    default_unit?: string;
+	    unit?: string;
+	    direction?: string;
+	    mode?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PortLimitActionRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.action = source["action"];
+	        this.port = source["port"];
+	        this.port_start = source["port_start"];
+	        this.port_end = source["port_end"];
+	        this.rate_bps = source["rate_bps"];
+	        this.rate_text = source["rate_text"];
+	        this.default_unit = source["default_unit"];
+	        this.unit = source["unit"];
+	        this.direction = source["direction"];
+	        this.mode = source["mode"];
+	    }
+	}
+	export class PortLimitNICInfo {
+	    name: string;
+	    index: number;
+	    mtu: number;
+	    root_qdisc: string;
+	    supports_fq: boolean;
+	    ip_count: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PortLimitNICInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.index = source["index"];
+	        this.mtu = source["mtu"];
+	        this.root_qdisc = source["root_qdisc"];
+	        this.supports_fq = source["supports_fq"];
+	        this.ip_count = source["ip_count"];
+	    }
+	}
+	export class PortLimitSystemInfo {
+	    kernel_version: string;
+	    congestion_control: string;
+	    default_qdisc: string;
+	    singbox_running: boolean;
+	    ssh_protected_ports: number[];
+	    nics: PortLimitNICInfo[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PortLimitSystemInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kernel_version = source["kernel_version"];
+	        this.congestion_control = source["congestion_control"];
+	        this.default_qdisc = source["default_qdisc"];
+	        this.singbox_running = source["singbox_running"];
+	        this.ssh_protected_ports = source["ssh_protected_ports"];
+	        this.nics = this.convertValues(source["nics"], PortLimitNICInfo);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PortLimitDiagnostics {
+	    version: string;
+	    uptime_seconds: number;
+	    engine: PortLimitEngineInfo;
+	    system: PortLimitSystemInfo;
+	    mem_alloc_bytes: number;
+	    mem_sys_bytes: number;
+	    goroutines: number;
+	    last_error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PortLimitDiagnostics(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.version = source["version"];
+	        this.uptime_seconds = source["uptime_seconds"];
+	        this.engine = this.convertValues(source["engine"], PortLimitEngineInfo);
+	        this.system = this.convertValues(source["system"], PortLimitSystemInfo);
+	        this.mem_alloc_bytes = source["mem_alloc_bytes"];
+	        this.mem_sys_bytes = source["mem_sys_bytes"];
+	        this.goroutines = source["goroutines"];
+	        this.last_error = source["last_error"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PortLimitPortView {
+	    port: number;
+	    tcp: boolean;
+	    udp: boolean;
+	    listening: boolean;
+	    custom_override: boolean;
+	    whitelisted: boolean;
+	    ssh_protected: boolean;
+	    effective_rate_bps: number;
+	    tx_rate_bps: number;
+	    rx_rate_bps: number;
+	    egress_bytes: number;
+	    ingress_bytes: number;
+	    egress_drops: number;
+	    ingress_drops: number;
+	    egress_ecn: number;
+	    ingress_ecn: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PortLimitPortView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.port = source["port"];
+	        this.tcp = source["tcp"];
+	        this.udp = source["udp"];
+	        this.listening = source["listening"];
+	        this.custom_override = source["custom_override"];
+	        this.whitelisted = source["whitelisted"];
+	        this.ssh_protected = source["ssh_protected"];
+	        this.effective_rate_bps = source["effective_rate_bps"];
+	        this.tx_rate_bps = source["tx_rate_bps"];
+	        this.rx_rate_bps = source["rx_rate_bps"];
+	        this.egress_bytes = source["egress_bytes"];
+	        this.ingress_bytes = source["ingress_bytes"];
+	        this.egress_drops = source["egress_drops"];
+	        this.ingress_drops = source["ingress_drops"];
+	        this.egress_ecn = source["egress_ecn"];
+	        this.ingress_ecn = source["ingress_ecn"];
+	    }
+	}
+	export class PortLimitNICAttachment {
+	    name: string;
+	    index: number;
+	    root_qdisc: string;
+	    egress_mode: string;
+	    ecn_active: boolean;
+	    attached: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new PortLimitNICAttachment(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.index = source["index"];
+	        this.root_qdisc = source["root_qdisc"];
+	        this.egress_mode = source["egress_mode"];
+	        this.ecn_active = source["ecn_active"];
+	        this.attached = source["attached"];
+	    }
+	}
+	export class PortLimitEngineInfo {
+	    backend: string;
+	    edt_supported: boolean;
+	    ecn_supported: boolean;
+	    fallback_note?: string;
+	    attachments: PortLimitNICAttachment[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PortLimitEngineInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.backend = source["backend"];
+	        this.edt_supported = source["edt_supported"];
+	        this.ecn_supported = source["ecn_supported"];
+	        this.fallback_note = source["fallback_note"];
+	        this.attachments = this.convertValues(source["attachments"], PortLimitNICAttachment);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PortLimitConfig {
+	    enabled: boolean;
+	    port_min: number;
+	    port_max: number;
+	    default_rate_bps: number;
+	    display_unit: string;
+	    direction: string;
+	    mode: string;
+	    horizon_ms: number;
+	    port_overrides: Record<string, number>;
+	    whitelist_ports: number[];
+	    interfaces?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PortLimitConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.port_min = source["port_min"];
+	        this.port_max = source["port_max"];
+	        this.default_rate_bps = source["default_rate_bps"];
+	        this.display_unit = source["display_unit"];
+	        this.direction = source["direction"];
+	        this.mode = source["mode"];
+	        this.horizon_ms = source["horizon_ms"];
+	        this.port_overrides = source["port_overrides"];
+	        this.whitelist_ports = source["whitelist_ports"];
+	        this.interfaces = source["interfaces"];
+	    }
+	}
+	export class PortLimitStatus {
+	    version: string;
+	    uptime_seconds: number;
+	    config?: PortLimitConfig;
+	    engine: PortLimitEngineInfo;
+	    active_limited_count: number;
+	    listening_in_range: number;
+	    total_tx_rate_bps: number;
+	    total_rx_rate_bps: number;
+	    ssh_protected_ports: number[];
+	    ports: PortLimitPortView[];
+	    mem_alloc_bytes: number;
+	    goroutines: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PortLimitStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.version = source["version"];
+	        this.uptime_seconds = source["uptime_seconds"];
+	        this.config = this.convertValues(source["config"], PortLimitConfig);
+	        this.engine = this.convertValues(source["engine"], PortLimitEngineInfo);
+	        this.active_limited_count = source["active_limited_count"];
+	        this.listening_in_range = source["listening_in_range"];
+	        this.total_tx_rate_bps = source["total_tx_rate_bps"];
+	        this.total_rx_rate_bps = source["total_rx_rate_bps"];
+	        this.ssh_protected_ports = source["ssh_protected_ports"];
+	        this.ports = this.convertValues(source["ports"], PortLimitPortView);
+	        this.mem_alloc_bytes = source["mem_alloc_bytes"];
+	        this.goroutines = source["goroutines"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PortLimitActionResponse {
+	    ok: boolean;
+	    message?: string;
+	    error?: string;
+	    status?: PortLimitStatus;
+	    diagnostics?: PortLimitDiagnostics;
+	
+	    static createFrom(source: any = {}) {
+	        return new PortLimitActionResponse(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ok = source["ok"];
+	        this.message = source["message"];
+	        this.error = source["error"];
+	        this.status = this.convertValues(source["status"], PortLimitStatus);
+	        this.diagnostics = this.convertValues(source["diagnostics"], PortLimitDiagnostics);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+	
+	
+	
+	
+	export class PortLimitState {
+	    success: boolean;
+	    alias: string;
+	    state: string;
+	    installed: boolean;
+	    serviceActive: boolean;
+	    message?: string;
+	    output?: string;
+	    status?: PortLimitStatus;
+	
+	    static createFrom(source: any = {}) {
+	        return new PortLimitState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.success = source["success"];
+	        this.alias = source["alias"];
+	        this.state = source["state"];
+	        this.installed = source["installed"];
+	        this.serviceActive = source["serviceActive"];
+	        this.message = source["message"];
+	        this.output = source["output"];
+	        this.status = this.convertValues(source["status"], PortLimitStatus);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
 	export class ProxyDetectRequest {
 	    target: string;
 	    nodes: string;
@@ -1019,6 +1519,7 @@ export namespace core {
 	export class VPSIPList {
 	    alias: string;
 	    ips: string[];
+	    private_ips?: string[];
 	    count: number;
 	    total_count: number;
 	    created_ip_count: number;
@@ -1032,6 +1533,7 @@ export namespace core {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.alias = source["alias"];
 	        this.ips = source["ips"];
+	        this.private_ips = source["private_ips"];
 	        this.count = source["count"];
 	        this.total_count = source["total_count"];
 	        this.created_ip_count = source["created_ip_count"];
@@ -1044,6 +1546,10 @@ export namespace core {
 	    nodeCount: number;
 	    startPort: number;
 	    synced: boolean;
+	    configDiff?: boolean;
+	    coreVersion?: string;
+	    uptime?: string;
+	    errorCategory?: string;
 	    message: string;
 	
 	    static createFrom(source: any = {}) {
@@ -1057,6 +1563,10 @@ export namespace core {
 	        this.nodeCount = source["nodeCount"];
 	        this.startPort = source["startPort"];
 	        this.synced = source["synced"];
+	        this.configDiff = source["configDiff"];
+	        this.coreVersion = source["coreVersion"];
+	        this.uptime = source["uptime"];
+	        this.errorCategory = source["errorCategory"];
 	        this.message = source["message"];
 	    }
 	}
@@ -1236,6 +1746,7 @@ export namespace main {
 	    groups: string[];
 	    credentials: Credential[];
 	    theme: string;
+	    proxyMode?: string;
 	    downloadDirectory: string;
 	    aiPresetPrompt: string;
 	    autoStart: boolean;
@@ -1258,6 +1769,7 @@ export namespace main {
 	        this.groups = source["groups"];
 	        this.credentials = this.convertValues(source["credentials"], Credential);
 	        this.theme = source["theme"];
+	        this.proxyMode = source["proxyMode"];
 	        this.downloadDirectory = source["downloadDirectory"];
 	        this.aiPresetPrompt = source["aiPresetPrompt"];
 	        this.autoStart = source["autoStart"];
@@ -1677,6 +2189,24 @@ export namespace remote {
 	        this.temporary = source["temporary"];
 	    }
 	}
+	export class ProxyEndpoint {
+	    host: string;
+	    port: number;
+	    scheme: string;
+	    username?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProxyEndpoint(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.scheme = source["scheme"];
+	        this.username = source["username"];
+	    }
+	}
 	export class Result {
 	    output: string;
 	    exitCode: number;
@@ -1691,6 +2221,26 @@ export namespace remote {
 	        this.output = source["output"];
 	        this.exitCode = source["exitCode"];
 	        this.duration = source["duration"];
+	    }
+	}
+	export class SystemProxyInfo {
+	    enabled: boolean;
+	    host: string;
+	    port: number;
+	    scheme: string;
+	    raw: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SystemProxyInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.scheme = source["scheme"];
+	        this.raw = source["raw"];
 	    }
 	}
 

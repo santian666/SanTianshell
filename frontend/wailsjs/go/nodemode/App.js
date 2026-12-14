@@ -38,6 +38,10 @@ export function CancelProxyDetect() {
   return window['go']['nodemode']['App']['CancelProxyDetect']();
 }
 
+export function CheckAllJSON(arg1, arg2) {
+  return window['go']['nodemode']['App']['CheckAllJSON'](arg1, arg2);
+}
+
 export function ClearHealthStatus(arg1) {
   return window['go']['nodemode']['App']['ClearHealthStatus'](arg1);
 }
@@ -92,6 +96,10 @@ export function DeploySingbox(arg1) {
 
 export function DetectVPSIPs(arg1) {
   return window['go']['nodemode']['App']['DetectVPSIPs'](arg1);
+}
+
+export function ExecutePortLimitAction(arg1, arg2) {
+  return window['go']['nodemode']['App']['ExecutePortLimitAction'](arg1, arg2);
 }
 
 export function ExportAllJSONToFile(arg1) {
@@ -170,6 +178,10 @@ export function GetOverview() {
   return window['go']['nodemode']['App']['GetOverview']();
 }
 
+export function GetPortLimitState(arg1) {
+  return window['go']['nodemode']['App']['GetPortLimitState'](arg1);
+}
+
 export function GetRuleGroups() {
   return window['go']['nodemode']['App']['GetRuleGroups']();
 }
@@ -194,12 +206,28 @@ export function ImportNodeConnections(arg1) {
   return window['go']['nodemode']['App']['ImportNodeConnections'](arg1);
 }
 
+export function InitTrafficCounter(arg1) {
+  return window['go']['nodemode']['App']['InitTrafficCounter'](arg1);
+}
+
+export function InstallPortLimit(arg1) {
+  return window['go']['nodemode']['App']['InstallPortLimit'](arg1);
+}
+
 export function MigrateBackup(arg1, arg2) {
   return window['go']['nodemode']['App']['MigrateBackup'](arg1, arg2);
 }
 
 export function ModifyNodeOutbounds(arg1, arg2, arg3, arg4) {
   return window['go']['nodemode']['App']['ModifyNodeOutbounds'](arg1, arg2, arg3, arg4);
+}
+
+export function PreviewBackupDiff(arg1, arg2) {
+  return window['go']['nodemode']['App']['PreviewBackupDiff'](arg1, arg2);
+}
+
+export function PreviewModifyNodeOutbounds(arg1, arg2, arg3, arg4) {
+  return window['go']['nodemode']['App']['PreviewModifyNodeOutbounds'](arg1, arg2, arg3, arg4);
 }
 
 export function QueryAllOutboundIP(arg1) {
@@ -318,6 +346,10 @@ export function SearchNodeConnections(arg1, arg2) {
   return window['go']['nodemode']['App']['SearchNodeConnections'](arg1, arg2);
 }
 
+export function StartPortLimitService(arg1) {
+  return window['go']['nodemode']['App']['StartPortLimitService'](arg1);
+}
+
 export function SyncAllJSON(arg1) {
   return window['go']['nodemode']['App']['SyncAllJSON'](arg1);
 }
@@ -330,30 +362,18 @@ export function TestTCP(arg1, arg2) {
   return window['go']['nodemode']['App']['TestTCP'](arg1, arg2);
 }
 
+export function UninstallPortLimit(arg1) {
+  return window['go']['nodemode']['App']['UninstallPortLimit'](arg1);
+}
+
+export function UpgradePortLimit(arg1) {
+  return window['go']['nodemode']['App']['UpgradePortLimit'](arg1);
+}
+
 export function UploadAllJSON(arg1) {
   return window['go']['nodemode']['App']['UploadAllJSON'](arg1);
 }
 
 export function UploadAllJSONAndDeleteRemoteNodes(arg1, arg2) {
   return window['go']['nodemode']['App']['UploadAllJSONAndDeleteRemoteNodes'](arg1, arg2);
-}
-
-export function GetPortLimitState(arg1) {
-  return window['go']['nodemode']['App']['GetPortLimitState'](arg1);
-}
-
-export function InstallPortLimit(arg1) {
-  return window['go']['nodemode']['App']['InstallPortLimit'](arg1);
-}
-
-export function StartPortLimitService(arg1) {
-  return window['go']['nodemode']['App']['StartPortLimitService'](arg1);
-}
-
-export function UninstallPortLimit(arg1) {
-  return window['go']['nodemode']['App']['UninstallPortLimit'](arg1);
-}
-
-export function ExecutePortLimitAction(arg1, arg2) {
-  return window['go']['nodemode']['App']['ExecutePortLimitAction'](arg1, arg2);
 }
