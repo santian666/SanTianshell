@@ -790,10 +790,21 @@ input[type="checkbox"] { width: 18px; height: 18px; }
   overflow: auto;
 }
 .middle-page {
+  flex: 1 1 0;
+  height: 100%;
   width: min(100%, 1320px);
   margin: 0 auto;
   min-height: 0;
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.middle-page > .detect-card {
+  flex: 0 0 auto;
+  padding: 10px 12px;
+  margin-bottom: 0;
 }
 .detect-card {
   padding: 14px 16px;
@@ -809,30 +820,58 @@ input[type="checkbox"] { width: 18px; height: 18px; }
   grid-column: 1 / -1;
 }
 .middle-settings-head {
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 .middle-settings-head h2 {
   margin: 0;
 }
 .middle-workspace {
+  flex: 1 1 0;
+  min-height: 220px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 14px;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 8px;
 }
 .middle-panel {
   min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 7px 7px;
+  margin-bottom: 0;
+}
+.middle-panel .section-head {
+  flex: 0 0 auto;
+  margin-bottom: 6px;
+  gap: 8px;
+}
+.middle-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.middle-panel-title h2 {
+  margin: 0;
+  flex: 0 0 auto;
 }
 .middle-panel textarea {
-  min-height: 430px;
-  resize: vertical;
+  flex: 1 1 0;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  resize: none;
   font-family: Consolas, "Microsoft YaHei", monospace;
   font-size: var(--font-table);
 }
 .middle-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
+  flex: 0 0 auto;
 }
 .file-btn {
   position: relative;
@@ -851,8 +890,14 @@ input[type="checkbox"] { width: 18px; height: 18px; }
   cursor: pointer;
 }
 .middle-summary {
-  margin-top: 9px;
-  min-height: 18px;
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
+  font-size: var(--font-small);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .middle-log-card {
   max-width: min(920px, 92vw);
@@ -1632,6 +1677,12 @@ input[type="checkbox"] { width: 18px; height: 18px; }
   .manager-toolbar {
     grid-template-columns: 1fr;
   }
+  .middle-workspace {
+    grid-template-rows: auto;
+  }
+  .middle-panel textarea {
+    min-height: 220px;
+  }
   .debug-result,
   .debug-analysis {
     max-height: 260px;
@@ -1730,7 +1781,7 @@ input[type="checkbox"] { width: 18px; height: 18px; }
   gap: 8px;
 }
 .middle-options-row {
-  margin-top: 12px;
+  margin-top: 8px;
   display: flex;
   align-items: center;
 }

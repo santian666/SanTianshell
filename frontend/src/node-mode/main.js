@@ -838,6 +838,13 @@ function readFileAsBase64(file) {
   });
 }
 
+function setMiddleSummary(message) {
+  const text = String(message || "");
+  setText("middleSummaryText", text);
+  const summaryEl = el("middleSummaryText");
+  if (summaryEl) summaryEl.title = text;
+}
+
 async function convertMiddleAcceleration() {
   const input = el("middleInputText")?.value || "";
   if (!input.trim() && !state.middleExcelFile) return showToast("请输入需要转换的内容或上传 Excel");
@@ -865,7 +872,7 @@ async function convertMiddleAcceleration() {
     button.disabled = true;
     button.textContent = "生成中...";
   }
-  setText("middleSummaryText", "正在生成...");
+  setMiddleSummary("正在生成...");
   EventsOff("middle:log");
   EventsOn("middle:log", (line) => appendMiddleLog(line));
   try {
@@ -891,12 +898,12 @@ async function convertMiddleAcceleration() {
     el("middleOutputText").value = result.output || "";
     const logs = Array.isArray(result.logs) ? result.logs.join("\n") : "";
     el("middleLogOutput").textContent = logs || result.message || "无日志";
-    setText("middleSummaryText", result.message || "已完成");
+    setMiddleSummary(result.message || "已完成");
     showToast(result.success ? "中转生成完成" : "中转生成失败，请查看日志");
   } catch (error) {
     if (runId !== state.middleRunId) return;
     appendMiddleLog(`执行失败：${error?.message || error}`);
-    setText("middleSummaryText", "执行失败");
+    setMiddleSummary("执行失败");
     showToast("中转生成失败");
   } finally {
     if (runId === state.middleRunId) {
@@ -945,7 +952,7 @@ function clearMiddleAcceleration() {
     button.disabled = false;
     button.textContent = "生成";
   }
-  setText("middleSummaryText", "未生成");
+  setMiddleSummary("未生成");
 }
 
 async function exportMiddleAcceleration() {

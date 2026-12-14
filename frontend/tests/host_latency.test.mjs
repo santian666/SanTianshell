@@ -291,3 +291,23 @@ test("中转设置与主机配置密码框均配备眼睛查看切换与一键�
   assert.match(mainSource, /data-eye-target="proxyPassword"/);
   assert.match(mainSource, /data-eye-target="apiKey"/);
 });
+
+test("中转加速页左右输入输出框等高撑满底部并收窄卡片边缘", () => {
+  const nodeHtml = readFileSync(fileURLToPath(new URL("../src/node-mode/index.html", import.meta.url)), "utf8");
+  const nodeStyle = readFileSync(fileURLToPath(new URL("../src/node-mode/style.css", import.meta.url)), "utf8");
+  const nodeEmbedStyle = readFileSync(fileURLToPath(new URL("../src/node-mode-embed.css", import.meta.url)), "utf8");
+
+  assert.match(
+    nodeHtml,
+    /<div class="middle-panel-title">\s*<h2>输出结果<\/h2>\s*<span class="muted middle-summary" id="middleSummaryText"/,
+  );
+  assert.doesNotMatch(
+    nodeHtml,
+    /<textarea id="middleOutputText"[^>]*><\/textarea>\s*<div[^>]*id="middleSummaryText"/,
+  );
+  assert.match(nodeStyle, /\.middle-page\s*\{[\s\S]*flex:\s*1\s+1\s+0[\s\S]*flex-direction:\s*column/);
+  assert.match(nodeStyle, /\.middle-workspace\s*\{[\s\S]*flex:\s*1\s+1\s+0[\s\S]*grid-template-rows:\s*minmax\(0,\s*1fr\)/);
+  assert.match(nodeStyle, /\.middle-panel textarea\s*\{[\s\S]*flex:\s*1\s+1\s+0[\s\S]*min-height:\s*0[\s\S]*resize:\s*none/);
+  assert.match(nodeEmbedStyle, /\.middle-panel\.detect-card\s*\{[\s\S]*padding:\s*5px\s+6px\s+6px[\s\S]*margin-bottom:\s*0/);
+  assert.match(nodeEmbedStyle, /\.middle-panel textarea\s*\{[\s\S]*flex:\s*1\s+1\s+0[\s\S]*height:\s*100%[\s\S]*resize:\s*none/);
+});

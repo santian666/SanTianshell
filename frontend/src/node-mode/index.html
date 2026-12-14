@@ -240,7 +240,9 @@
           <div class="middle-workspace">
             <div class="detect-card middle-panel">
               <div class="section-head">
-                <h2>输入内容</h2>
+                <div class="middle-panel-title">
+                  <h2>输入内容</h2>
+                </div>
                 <div class="middle-actions">
                   <label class="btn secondary file-btn">上传文件<input id="middleInputFile" type="file" accept=".txt,.csv,.log,.list,.xlsx" /></label>
                   <button class="btn secondary" id="clearMiddleBtn">清空</button>
@@ -251,14 +253,16 @@
             </div>
             <div class="detect-card middle-panel">
               <div class="section-head">
-                <h2>输出结果</h2>
+                <div class="middle-panel-title">
+                  <h2>输出结果</h2>
+                  <span class="muted middle-summary" id="middleSummaryText" title="未生成">未生成</span>
+                </div>
                 <div class="middle-actions">
                   <button class="btn secondary" id="copyMiddleBtn">复制</button>
                   <button class="btn success" id="exportMiddleBtn">导出</button>
                 </div>
               </div>
               <textarea id="middleOutputText" rows="18" readonly placeholder="生成结果会显示在这里"></textarea>
-              <div class="muted middle-summary" id="middleSummaryText">未生成</div>
             </div>
           </div>
         </div>
