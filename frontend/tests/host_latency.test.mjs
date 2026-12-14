@@ -311,3 +311,12 @@ test("中转加速页左右输入输出框等高撑满底部并收窄卡片边�
   assert.match(nodeEmbedStyle, /\.middle-panel\.detect-card\s*\{[\s\S]*padding:\s*5px\s+6px\s+6px[\s\S]*margin-bottom:\s*0/);
   assert.match(nodeEmbedStyle, /\.middle-panel textarea\s*\{[\s\S]*flex:\s*1\s+1\s+0[\s\S]*height:\s*100%[\s\S]*resize:\s*none/);
 });
+
+test("中转加速上传文件支持 .xls / .html / .xlsx 表格识别与原位导出", () => {
+  const nodeHtml = readFileSync(fileURLToPath(new URL("../src/node-mode/index.html", import.meta.url)), "utf8");
+  const nodeMain = readFileSync(fileURLToPath(new URL("../src/node-mode/main.js", import.meta.url)), "utf8");
+
+  assert.match(nodeHtml, /id="middleInputFile"[^>]*accept="[^"]*\.xls[^"]*\.html/);
+  assert.match(nodeMain, /function isMiddleTablePayload\(fileName,\s*bytes,\s*text\)/);
+  assert.match(nodeMain, /state\.middleExcelExportFile\s*=\s*result\.file\?\.base64\s*\?\s*result\.file\s*:\s*null/);
+});

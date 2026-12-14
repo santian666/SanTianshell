@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -449,6 +450,136 @@ func TestYixunForwardListPagination(t *testing.T) {
 	}
 	if pageRequests != 2 {
 		t.Fatalf("分页请求次数不符：期望 2 次，实际 %d 次", pageRequests)
+	}
+}
+
+func TestRunMiddleAccelerationHTMLXLSDeliveryTable(t *testing.T) {
+	sampleHTML := `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+table { border-collapse: collapse; width: 100%; }
+.qr-cell { width: 136px; height: 136px; padding: 4px; background-color: #ffffff; }
+.mono { font-family: Consolas, monospace; font-size: 11px; text-align: left; }
+</style></head><body>
+<table border="1" cellpadding="0" cellspacing="0">
+<thead>
+<tr>
+  <th>国家</th>
+  <th>socks5信息</th>
+  <th>普通直连节点</th>
+  <th>中转加速节点</th>
+  <th>普通直连二维码</th>
+  <th>中转加速二维码</th>
+  <th>初次到期日期</th>
+</tr>
+</thead>
+<tbody>
+<tr height="136">
+  <td class="country-cell">美国</td>
+  <td class="mono highlight">38.181.252.207:8536:eFEf0MRg5ucj:Wzx1z2pM1LrS</td>
+  <td class="mono">anytls://be17d419-78c7-4c33-a42c-4be4c2c27bf9@s.tkh11.com:10328?allowInsecure=1&amp;insecure=1&amp;security=tls&amp;sni=bing.com#38.181.252.207</td>
+  <td style="color: #94a3b8;">未搭建</td>
+  <td class="qr-cell" width="136" height="136" align="center" valign="middle"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" width="120" height="120" alt="普通直连二维码"/></td>
+  <td class="qr-cell" width="136" height="136" align="center" valign="middle" style="color: #94a3b8;">-</td>
+  <td class="date-cell">2027-01-10</td>
+</tr>
+<tr height="136">
+  <td class="country-cell">美国</td>
+  <td class="mono highlight">38.181.252.63:8536:jLc1Qw19dENm:lp2m9objnh03</td>
+  <td class="mono">anytls://6ddc8de1-6554-4d29-a7a5-337e2e70bfc9@s.tkh11.com:10329?allowInsecure=1&amp;insecure=1&amp;security=tls&amp;sni=bing.com#38.181.252.63</td>
+  <td style="color: #94a3b8;">未搭建</td>
+  <td class="qr-cell" width="136" height="136" align="center" valign="middle"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" width="120" height="120" alt="普通直连二维码"/></td>
+  <td class="qr-cell" width="136" height="136" align="center" valign="middle" style="color: #94a3b8;">-</td>
+  <td class="date-cell">2027-01-10</td>
+</tr>
+</tbody></table></body></html>`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/login":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":"token"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/user/devicegroup":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":[{"id":145,"type":"DeviceGroupType_Inbound","name":"entry"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/user/forward":
+			c1, _ := json.Marshal(map[string]interface{}{"dest": []string{"s.tkh11.com:10328"}})
+			c2, _ := json.Marshal(map[string]interface{}{"dest": []string{"s.tkh11.com:10329"}})
+			items := []map[string]interface{}{
+				{"id": 501, "name": "38.181.252.207", "listen_port": 41328, "status": "ForwardRuleStatus_Normal", "device_group_in": 145, "config": string(c1)},
+				{"id": 502, "name": "38.181.252.63", "listen_port": 41329, "status": "ForwardRuleStatus_Normal", "device_group_in": 145, "config": string(c2)},
+			}
+			resp, _ := json.Marshal(map[string]interface{}{"code": 0, "msg": "ok", "data": items})
+			_, _ = w.Write(resp)
+		default:
+			t.Fatalf("未预期请求：%s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	service := &Service{}
+	res, err := service.RunMiddleAccelerationExcelBytes(MiddleAccelerationExcelRequest{
+		RelayURL:      server.URL,
+		Username:      "8ge",
+		Password:      "secret",
+		EntryID:       "145",
+		MiddleDomain:  "ss.tiktokvideo.io",
+		FileName:      "美国节点交付.xls",
+		FileBase64:    base64.StdEncoding.EncodeToString([]byte(sampleHTML)),
+		MaxRetry:      1,
+		ReuseExisting: true,
+	}, nil)
+	if err != nil {
+		t.Fatalf("HTML .xls 中转执行失败：%v", err)
+	}
+	if !res.Success {
+		t.Fatalf("期望全部成功，实际 message=%s", res.Message)
+	}
+	if res.File.FileName != "中转-美国节点交付.xls" {
+		t.Fatalf("导出文件名不符：got %q", res.File.FileName)
+	}
+
+	wantLink1 := "anytls://be17d419-78c7-4c33-a42c-4be4c2c27bf9@ss.tiktokvideo.io:41328?allowInsecure=1&insecure=1&security=tls&sni=bing.com#38.181.252.207"
+	wantLink2 := "anytls://6ddc8de1-6554-4d29-a7a5-337e2e70bfc9@ss.tiktokvideo.io:41329?allowInsecure=1&insecure=1&security=tls&sni=bing.com#38.181.252.63"
+	if !strings.Contains(res.Output, wantLink1) || !strings.Contains(res.Output, wantLink2) {
+		t.Fatalf("右侧文本输出未包含中转链接：%s", res.Output)
+	}
+
+	rendered := string(res.File.Data)
+	if strings.Contains(rendered, "未搭建") {
+		t.Fatalf("导出表格中“中转加速节点”仍残留“未搭建”占位符：%s", rendered)
+	}
+	if !strings.Contains(rendered, "ss.tiktokvideo.io:41328") || !strings.Contains(rendered, "ss.tiktokvideo.io:41329") {
+		t.Fatalf("导出表格未写入中转加速节点链接")
+	}
+	if strings.Count(rendered, `alt="中转加速二维码"`) != 2 {
+		t.Fatalf("导出表格未生成 2 个中转加速二维码图片，实际 %d 个", strings.Count(rendered, `alt="中转加速二维码"`))
+	}
+	if !strings.Contains(rendered, "38.181.252.207:8536:eFEf0MRg5ucj:Wzx1z2pM1LrS") || !strings.Contains(rendered, "2027-01-10") {
+		t.Fatalf("导出表格未保留原有 socks5信息 与 初次到期日期 列")
+	}
+}
+
+func TestBuildMiddleExcelRowsInPlaceColumns(t *testing.T) {
+	inputRows := [][]string{
+		{"国家", "socks5信息", "普通直连节点", "中转加速节点", "普通直连二维码", "中转加速二维码", "初次到期日期"},
+		{"美国", "38.181.252.207:8536:u:p", "anytls://u@s.tkh11.com:10328#1", "未搭建", "扫码", "-", "2027-01-10"},
+	}
+	linkCol, err := findNodeLinkColumn(inputRows, nil)
+	if err != nil || linkCol != 2 {
+		t.Fatalf("期望命中第 3 列“普通直连节点”(index=2)，实际 col=%d err=%v", linkCol, err)
+	}
+	outRows, images := buildMiddleExcelRows(inputRows, linkCol, map[int]string{
+		1: "anytls://u@ss.tiktokvideo.io:41328#1",
+	})
+	if len(outRows[0]) != 7 {
+		t.Fatalf("已有“中转加速节点/中转加速二维码”列时应原位回填而不重复插列，实际列数=%d (%v)", len(outRows[0]), outRows[0])
+	}
+	if outRows[1][3] != "anytls://u@ss.tiktokvideo.io:41328#1" {
+		t.Fatalf("中转加速节点未原位回填：%q", outRows[1][3])
+	}
+	if outRows[1][5] != "扫码" {
+		t.Fatalf("中转加速二维码单元格状态未更新：%q", outRows[1][5])
+	}
+	if len(images) != 2 || images[0].Col != 4 || images[1].Col != 5 {
+		t.Fatalf("二维码图片列索引不符：%+v", images)
 	}
 }
 

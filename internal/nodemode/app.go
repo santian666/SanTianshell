@@ -331,7 +331,20 @@ func (a *App) RunMiddleAccelerationExcelToFile(req core.MiddleAccelerationExcelR
 			runtime.EventsEmit(a.ctx, "middle:log", line)
 		}
 	})
-	saved := core.MiddleAccelerationExcelSavedResult{Success: result.Success, Message: result.Message, Logs: result.Logs, Output: result.Output, FileName: result.File.FileName}
+	saved := core.MiddleAccelerationExcelSavedResult{
+		Success:  result.Success,
+		Message:  result.Message,
+		Logs:     result.Logs,
+		Output:   result.Output,
+		FileName: result.File.FileName,
+	}
+	if len(result.File.Data) > 0 {
+		saved.File = core.ExportFile{
+			FileName: result.File.FileName,
+			MimeType: result.File.MimeType,
+			Base64:   base64.StdEncoding.EncodeToString(result.File.Data),
+		}
+	}
 	if err != nil {
 		return saved, err
 	}
@@ -381,7 +394,7 @@ func (a *App) SaveExportFile(file core.ExportFile) (string, error) {
 	if err != nil {
 		return "", errors.New("文件数据解码失败")
 	}
-	return writeExportBytes(path, data)
+	return writeExportBytesWithDefaultExt(path, filepath.Ext(file.FileName), data)
 }
 
 func (a *App) ExportSelectedNodesExcel(req core.ExportSelectedNodesRequest) (core.ExportFile, error) {
@@ -457,7 +470,7 @@ func (a *App) saveExportBytes(fileName string, data []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return writeExportBytes(path, data)
+	return writeExportBytesWithDefaultExt(path, filepath.Ext(fileName), data)
 }
 
 func (a *App) chooseExcelSavePath(fileName string) (string, error) {
@@ -468,7 +481,24 @@ func (a *App) chooseExcelSavePath(fileName string) (string, error) {
 	if fileName == "" {
 		fileName = "export.xlsx"
 	}
-	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{Title: "导出 Excel", DefaultDirectory: downloadDirectory(), DefaultFilename: fileName, Filters: []runtime.FileFilter{{DisplayName: "Excel 文件 (*.xlsx)", Pattern: "*.xlsx"}}, CanCreateDirectories: true})
+	ext := strings.ToLower(filepath.Ext(fileName))
+	title := "导出 Excel"
+	filters := []runtime.FileFilter{{DisplayName: "Excel 文件 (*.xlsx)", Pattern: "*.xlsx"}}
+	switch ext {
+	case ".xls":
+		title = "导出表格"
+		filters = []runtime.FileFilter{{DisplayName: "Excel 表格 (*.xls)", Pattern: "*.xls"}}
+	case ".html", ".htm":
+		title = "导出网页表格"
+		filters = []runtime.FileFilter{{DisplayName: "网页表格 (*.html;*.htm)", Pattern: "*.html;*.htm"}}
+	}
+	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:                title,
+		DefaultDirectory:     downloadDirectory(),
+		DefaultFilename:      fileName,
+		Filters:              filters,
+		CanCreateDirectories: true,
+	})
 	if err != nil {
 		return "", err
 	}
@@ -503,8 +533,24 @@ func (a *App) chooseJSONSavePath(fileName string) (string, error) {
 }
 
 func writeExportBytes(path string, data []byte) (string, error) {
-	if !strings.EqualFold(filepath.Ext(path), ".xlsx") {
-		path += ".xlsx"
+	return writeExportBytesWithDefaultExt(path, ".xlsx", data)
+}
+
+func writeExportBytesWithDefaultExt(path string, defaultExt string, data []byte) (string, error) {
+	defaultExt = strings.ToLower(strings.TrimSpace(defaultExt))
+	if defaultExt == "" {
+		defaultExt = ".xlsx"
+	}
+	actualExt := strings.ToLower(filepath.Ext(path))
+	switch defaultExt {
+	case ".html", ".htm":
+		if actualExt != ".html" && actualExt != ".htm" {
+			path += defaultExt
+		}
+	default:
+		if actualExt != defaultExt {
+			path += defaultExt
+		}
 	}
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		return "", err

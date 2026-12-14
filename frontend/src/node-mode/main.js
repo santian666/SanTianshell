@@ -880,7 +880,7 @@ async function convertMiddleAcceleration() {
     if (state.middleExcelFile) {
       if (typeof backend().RunMiddleAccelerationExcelToFile === "function") {
         result = await api.RunMiddleAccelerationExcelToFile({ ...req, fileName: state.middleExcelFile.name, fileBase64: state.middleExcelFile.base64 });
-        state.middleExcelExportFile = null;
+        state.middleExcelExportFile = result.file?.base64 ? result.file : null;
         state.middleExcelExportPath = result.filePath || "";
         if (state.middleExcelExportPath) showToast(`已导出：${state.middleExcelExportPath}`);
       } else {
@@ -916,21 +916,49 @@ async function convertMiddleAcceleration() {
   }
 }
 
+function isMiddleTablePayload(fileName, bytes, text) {
+  if (/\.xlsx$/i.test(String(fileName || ""))) return true;
+  if (bytes && bytes.length >= 4) {
+    if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04) return true;
+    if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) return true;
+  }
+  const sample = String(text || "");
+  return /<table[\s>]/i.test(sample) && /<(tr|td|th)[\s>]/i.test(sample);
+}
+
+function decodeUploadedText(bytes) {
+  if (!bytes || bytes.length === 0) return "";
+  let encoding = "utf-8";
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    encoding = "utf-16le";
+  } else if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    encoding = "utf-16be";
+  }
+  try {
+    return new TextDecoder(encoding).decode(bytes);
+  } catch {
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+}
+
 async function loadMiddleInputFile(event) {
   const file = event.target.files?.[0];
   if (!file) return;
   state.middleExcelFile = null;
-  if (/\.xlsx$/i.test(file.name)) {
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const previewText = /\.xlsx$/i.test(file.name) ? "" : decodeUploadedText(bytes);
+  if (isMiddleTablePayload(file.name, bytes, previewText)) {
     const base64 = await readFileAsBase64(file);
     state.middleExcelFile = { name: file.name, base64 };
     state.middleExcelExportFile = null;
     state.middleExcelExportPath = "";
-    el("middleInputText").value = `已上传 Excel：${file.name}\n点击“生成”后会自动读取“网络链接”列，生成中转链接并导出新 Excel。`;
+    el("middleInputText").value = `已上传表格：${file.name}\n点击“生成”后会自动读取“普通直连节点 / 节点链接”列，生成“中转加速节点”与“中转加速二维码”并导出文件。`;
     event.target.value = "";
-    showToast(`已读取 Excel：${file.name}`);
+    showToast(`已读取表格：${file.name}`);
     return;
   }
-  const text = await file.text();
+  const text = previewText || (await file.text());
   state.middleExcelExportFile = null;
   state.middleExcelExportPath = "";
   el("middleInputText").value = text;
@@ -956,15 +984,16 @@ function clearMiddleAcceleration() {
 }
 
 async function exportMiddleAcceleration() {
+  if (state.middleExcelExportFile?.base64) {
+    const path = await saveExportFile(state.middleExcelExportFile);
+    if (path) state.middleExcelExportPath = path;
+    return;
+  }
   if (state.middleExcelExportPath) {
     showToast(`已导出：${state.middleExcelExportPath}`);
     return;
   }
-  if (state.middleExcelExportFile?.base64) {
-    await saveExportFile(state.middleExcelExportFile);
-    return;
-  }
-  if (state.middleExcelFile) return showToast("请先点击生成，生成完成后再导出 Excel");
+  if (state.middleExcelFile) return showToast("请先点击生成，生成完成后再导出表格");
   const content = el("middleOutputText")?.value || "";
   if (!content.trim()) return showToast("没有可导出的结果");
   if (typeof api.SaveTextFile === "function") {
@@ -5567,6 +5596,7 @@ on("middleInputFile", "change", loadMiddleInputFile);
 on("middleInputText", "input", () => {
   state.middleExcelFile = null;
   state.middleExcelExportFile = null;
+  state.middleExcelExportPath = "";
 });
 on("saveMiddleSettingsBtn", "click", saveMiddleSettings);
 on("closeMiddleLogModalBtn", "click", closeMiddleLog);
