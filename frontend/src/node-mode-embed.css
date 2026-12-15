@@ -38,6 +38,7 @@
 :root[data-shell-theme="dark"] .layout,
 :root[data-shell-theme="dark"] .content{color:var(--text);background:#060a12}
 :root[data-shell-theme="dark"] .detect-card,
+:root[data-shell-theme="dark"] .deleted-auto-card,
 :root[data-shell-theme="dark"] .settings-card,
 :root[data-shell-theme="dark"] .batch-toolbar,
 :root[data-shell-theme="dark"] .debug-card,
@@ -116,6 +117,7 @@
 :root[data-shell-theme="dark"] .qr-modal-body img{border-color:#334155}
 :root[data-shell-theme="dark"] .qr-node-name{color:#94a3b8}
 :root[data-shell-theme="dark"] .icon-btn{color:#94a3b8}
+:root[data-shell-theme="dark"] .copy-cell:hover{color:#38bdf8}
 
 /* 深色主题文字对比度：确保表格、说明和控件文字与背景清晰分离。 */
 :root[data-shell-theme="dark"]{

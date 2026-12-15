@@ -257,9 +257,26 @@ function groupFromNode(node) {
   return extractGroupFromTag(node.tag, node.createdAt);
 }
 
+function formatSocks5Endpoint(ip, port, username, password) {
+  const rawIp = String(ip || "").trim();
+  if (!rawIp) return "";
+  const host = rawIp.includes(":") && !rawIp.startsWith("[") ? `[${rawIp}]` : rawIp;
+  const portText = port ? String(port).trim() : "";
+  const userText = username != null ? String(username) : "";
+  const passText = password != null ? String(password) : "";
+  if (userText !== "" || passText !== "") {
+    return [host, portText, userText, passText].join(":");
+  }
+  return portText ? `${host}:${portText}` : host;
+}
+
 function outboundFull(node) {
-  const parts = [node.outboundIp, node.outboundPort].filter(Boolean);
-  return parts.join(":");
+  return formatSocks5Endpoint(
+    node?.outboundIp,
+    node?.outboundPort,
+    node?.outboundUsername,
+    node?.outboundPassword,
+  );
 }
 
 function nodeKey(node) {
@@ -283,6 +300,7 @@ function rebuildNodeIndex() {
     state.nodeSearchIndex.set(key, [
       node.outboundIp,
       node.outboundPort,
+      node.outboundUsername,
       node.serverName,
       node.tag,
       node.fileName,
@@ -1583,7 +1601,7 @@ function renderNodes() {
       <td class="code">${escapeHtml(node.listenPort || "")}</td>
       <td>${escapeHtml(vps.domain || vps.address || "-")}</td>
       <td><button class="link-btn outbound-query" data-key="${escapeHtml(key)}">${escapeHtml(outboundStatus)}</button></td>
-      <td class="copy-cell" data-copy="${escapeHtml(fullOutbound)}" title="${escapeHtml(fullOutbound)}">${escapeHtml(node.outboundIp || "无")}</td>
+      <td class="${fullOutbound ? "copy-cell" : "muted"}" data-copy="${escapeHtml(fullOutbound)}" title="${escapeHtml(fullOutbound ? `点击复制：${fullOutbound}` : "无落地代理")}">${escapeHtml(node.outboundIp || "无")}</td>
       <td><div class="actions node-actions">
         <button class="btn small secondary" data-action="detail" data-key="${escapeHtml(key)}">详情</button>
         <button class="btn small success" data-action="copy" data-key="${escapeHtml(key)}">复制</button>
@@ -1697,7 +1715,8 @@ function wireNodeTable() {
     }
     const copyCell = event.target.closest(".copy-cell");
     if (copyCell) {
-      copyText(copyCell.dataset.copy, "落地信息已复制");
+      const value = copyCell.dataset.copy || "";
+      copyText(value, value ? `已复制落地：${value}` : "落地信息已复制");
       return;
     }
     const outboundButton = event.target.closest(".outbound-query");
@@ -5214,14 +5233,15 @@ async function applyBatchRules() {
 
 async function loadDeleted() {
   const loadId = ++state.deletedLoadId;
-  el("deletedRows").innerHTML = `<tr><td colspan="11" class="muted center">正在读取删除记录...</td></tr>`;
+  refreshDeletedScopeOptions();
+  el("deletedRows").innerHTML = `<tr><td colspan="10" class="muted center">正在读取删除记录...</td></tr>`;
   let records;
   try {
     records = await api.GetDeletedRecords();
   } catch (error) {
     if (loadId !== state.deletedLoadId) return;
     setText("deletedSummaryText", "读取失败");
-    el("deletedRows").innerHTML = `<tr><td colspan="11" class="status-fail center">${escapeHtml(frontendErrorMessage(error, "删除记录读取失败"))}</td></tr>`;
+    el("deletedRows").innerHTML = `<tr><td colspan="10" class="status-fail center">${escapeHtml(frontendErrorMessage(error, "删除记录读取失败"))}</td></tr>`;
     return;
   }
   if (loadId !== state.deletedLoadId) return;
@@ -5238,44 +5258,128 @@ async function loadDeleted() {
   if (extras.some((item) => item.status === "rejected")) showToast("删除记录已读取，部分健康设置加载失败");
 }
 
-function renderDeleted() {
+function refreshDeletedScopeOptions() {
+  const select = el("runNowVpsInput");
+  if (!select || select.tagName !== "SELECT") return;
+  const previous = select.value || "";
+  const aliases = (state.overview?.vpsList || [])
+    .map((vps) => String(vps.alias || vps.id || "").trim())
+    .filter(Boolean);
+  select.innerHTML = [
+    `<option value="">全部 VPS</option>`,
+    ...aliases.map((alias) => `<option value="${escapeHtml(alias)}">${escapeHtml(alias)}</option>`),
+  ].join("");
+  if (previous && aliases.includes(previous)) {
+    select.value = previous;
+  }
+}
+
+function getFilteredDeletedRecords() {
   const alias = el("deletedFilterAlias")?.value.trim().toLowerCase() || "";
   const ip = el("deletedFilterIp")?.value.trim().toLowerCase() || "";
   const group = el("deletedFilterGroup")?.value.trim().toLowerCase() || "";
-  const filtered = state.deleted.filter((item) => {
+  const keyword = el("deletedFilterKeyword")?.value.trim().toLowerCase() || "";
+  const statusFilter = el("deletedFilterStatus")?.value || "";
+  return state.deleted.filter((item) => {
     if (alias && !String(item.vps_alias || "").toLowerCase().includes(alias)) return false;
     if (ip && !String(item.vps_ip || "").toLowerCase().includes(ip)) return false;
     if (group && !String(item.node_group || "").toLowerCase().includes(group)) return false;
+    if (keyword) {
+      const outbound = deletedOutboundText(item).toLowerCase();
+      const tag = String(item.node_tag || item.filename || "").toLowerCase();
+      const port = String(deletedInboundPort(item) || "").toLowerCase();
+      if (!outbound.includes(keyword) && !tag.includes(keyword) && !port.includes(keyword)) {
+        return false;
+      }
+    }
+    if (statusFilter) {
+      const res = state.deletedLatencyResults.get(item.id);
+      if (statusFilter === "ok" && !res?.success) return false;
+      if (statusFilter === "fail" && (!res || res.testing || res.success)) return false;
+      if (statusFilter === "untested" && res && !res.testing) return false;
+    }
     return true;
   });
+}
+
+function deletedInboundPort(item) {
+  if (Number(item?.inbound_port) > 0) return Number(item.inbound_port);
+  const inbound = item?.config_json?.inbounds?.[0];
+  return Number(inbound?.listen_port) || 0;
+}
+
+function deletedOutboundHost(item) {
+  const outbounds = Array.isArray(item?.config_json?.outbounds) ? item.config_json.outbounds : [];
+  const outbound =
+    outbounds.find((o) => o && !["direct", "block", "dns"].includes(String(o.type || "").toLowerCase()) && o.server) ||
+    outbounds[0] ||
+    {};
+  return String(outbound.server || "").trim();
+}
+
+let lastDeletedSelectedId = null;
+
+function renderDeleted() {
+  const filtered = getFilteredDeletedRecords();
   const pages = Math.max(1, Math.ceil(filtered.length / state.deletedPageSize));
   if (state.deletedPage > pages) state.deletedPage = pages;
   const start = (state.deletedPage - 1) * state.deletedPageSize;
   const pageItems = filtered.slice(start, start + state.deletedPageSize);
+
+  let okCount = 0;
+  let failCount = 0;
+  for (const item of filtered) {
+    const res = state.deletedLatencyResults.get(item.id);
+    if (!res || res.testing) continue;
+    if (res.success) okCount++;
+    else failCount++;
+  }
+
   const rows = pageItems.map((item) => {
     const latency = state.deletedLatencyResults.get(item.id);
     const outboundText = deletedOutboundText(item);
+    const outboundHost = deletedOutboundHost(item);
+    const port = deletedInboundPort(item);
+    const proto = deletedProtocol(item);
+    const protoPort = port > 0 ? `:${port}` : "";
+    const statusClass = latency?.success ? "status-ok" : latency && !latency.testing ? "status-fail" : "muted";
     return `<tr>
       <td><input type="checkbox" class="deleted-select" data-id="${item.id}" ${state.deletedSelected.has(item.id) ? "checked" : ""}></td>
-      <td class="deleted-time">${escapeHtml(item.deleted_at || "-")}</td>
-      <td>${escapeHtml(item.vps_alias || "-")}</td>
-      <td class="code">${escapeHtml(item.vps_ip || "-")}</td>
-      <td>${escapeHtml(item.node_group || "-")}</td>
-      <td>${escapeHtml(item.node_tag || item.filename || "-")}</td>
-      <td>${escapeHtml(deletedProtocol(item))}</td>
-      <td class="copy-cell outbound-full" data-copy="${escapeHtml(outboundText)}" title="${escapeHtml(outboundText)}">${escapeHtml(outboundText || "-")}</td>
-      <td class="${latency?.success ? "status-ok" : latency ? "status-fail" : "muted"}">${escapeHtml(latencyText(latency))}</td>
-      <td><button class="btn small secondary" data-deleted-action="detail" data-id="${escapeHtml(item.id)}">详情</button></td>
-      <td><button class="btn small success" data-deleted-action="restore" data-id="${escapeHtml(item.id)}">恢复</button></td>
+      <td class="deleted-time" title="${escapeHtml(item.deleted_at || "-")}">${escapeHtml(item.deleted_at || "-")}</td>
+      <td title="${escapeHtml(item.vps_alias || "-")}">${escapeHtml(item.vps_alias || "-")}</td>
+      <td class="code" title="${escapeHtml(item.vps_ip || "-")}">${escapeHtml(item.vps_ip || "-")}</td>
+      <td title="${escapeHtml(item.node_group || "-")}">${escapeHtml(item.node_group || "-")}</td>
+      <td title="${escapeHtml(item.node_tag || item.filename || "-")}">${escapeHtml(item.node_tag || item.filename || "-")}</td>
+      <td><span class="badge">${escapeHtml(proto)}</span>${protoPort ? ` <span class="code">${escapeHtml(protoPort)}</span>` : ""}</td>
+      <td class="${outboundText ? "copy-cell" : "muted"}" data-copy="${escapeHtml(outboundText)}" title="${escapeHtml(outboundText ? `点击复制：${outboundText}` : "直连 / 无落地代理")}">${escapeHtml(outboundHost || "无")}</td>
+      <td class="${statusClass}" title="${escapeHtml(latency?.message || "")}"><button class="link-btn deleted-test-one ${statusClass}" type="button" data-id="${escapeHtml(item.id)}">${escapeHtml(latencyText(latency, Boolean(outboundText)))}</button></td>
+      <td><div class="actions deleted-row-actions">
+        <button class="btn small secondary" type="button" data-deleted-action="detail" data-id="${escapeHtml(item.id)}">详情</button>
+        <button class="btn small success" type="button" data-deleted-action="restore" data-id="${escapeHtml(item.id)}">恢复</button>
+        <button class="btn small danger-soft" type="button" data-deleted-action="delete" data-id="${escapeHtml(item.id)}">删除</button>
+      </div></td>
     </tr>`;
   }).join("");
-  el("deletedRows").innerHTML = rows || `<tr><td colspan="11" class="muted center">暂无删除记录</td></tr>`;
-  setText("deletedSummaryText", `共 ${filtered.length} 条，当前页 ${pageItems.length} 条`);
+
+  const tbody = el("deletedRows");
+  const tableCard = tbody?.closest(".deleted-table-card") || tbody?.closest(".table-card");
+  const scrollTop = tableCard?.scrollTop || 0;
+  if (tbody) {
+    tbody.innerHTML = rows || `<tr><td colspan="10" class="muted center">暂无匹配的删除记录</td></tr>`;
+    if (tableCard) tableCard.scrollTop = scrollTop;
+  }
+
+  const statSuffix = okCount || failCount ? `（正常 ${okCount} · 失败 ${failCount}）` : "";
+  setText("deletedSummaryText", `共 ${filtered.length} 条，当前页 ${pageItems.length} 条${statSuffix}`);
   setText("deletedPageText", `第 ${state.deletedPage} / ${pages} 页`);
   el("deletedPrevPageBtn").disabled = state.deletedPage <= 1;
   el("deletedNextPageBtn").disabled = state.deletedPage >= pages;
+  const testPageBtn = el("testPageDeletedOutboundBtn");
+  if (testPageBtn && !state.deletedTesting) {
+    testPageBtn.disabled = pageItems.length === 0;
+  }
   wireDeletedTable();
-  updateDeletedSelectionState();
+  updateDeletedSelectionState(filtered);
 }
 
 function deletedProtocol(item) {
@@ -5284,87 +5388,277 @@ function deletedProtocol(item) {
 }
 
 function deletedOutboundText(item) {
-  const outbound = item.config_json?.outbounds?.[0] || {};
-  const ip = outbound.server || "";
-  const port = outbound.server_port || "";
-  const user = outbound.username || "";
-  const pass = outbound.password || "";
-  return [ip, port, user, pass].filter(Boolean).join(":");
+  const outbounds = Array.isArray(item.config_json?.outbounds) ? item.config_json.outbounds : [];
+  const outbound =
+    outbounds.find((o) => o && !["direct", "block", "dns"].includes(String(o.type || "").toLowerCase()) && o.server) ||
+    outbounds[0] ||
+    {};
+  return formatSocks5Endpoint(
+    outbound.server,
+    outbound.server_port || outbound.port,
+    outbound.username,
+    outbound.password,
+  );
 }
 
-function latencyText(result) {
-  if (!result) return "-";
-  if (result.testing) return "测试中...";
-  if (result.success && Number.isFinite(result.latency)) return `${result.latency} ms`;
+function latencyText(result, hasOutbound = true) {
+  if (!result) return hasOutbound ? "点击检测" : "无落地";
+  if (result.testing) return "检测中...";
+  if (result.success) {
+    const ms = Number.isFinite(result.urlLatency) && result.urlLatency > 0
+      ? result.urlLatency
+      : Number.isFinite(result.latency)
+        ? result.latency
+        : 0;
+    const country = result.country ? ` · ${result.country}` : "";
+    return ms > 0 ? `${ms} ms${country}` : `正常${country}`;
+  }
   return result.message || "失败";
 }
 
 function wireDeletedTable() {
-  document.querySelectorAll(".deleted-select").forEach((input) => {
-    input.addEventListener("change", () => {
+  const tbody = el("deletedRows");
+  if (!tbody) return;
+  tbody.onchange = (event) => {
+    const input = event.target.closest(".deleted-select");
+    if (!input) return;
+    const id = Number(input.dataset.id);
+    if (input.checked) state.deletedSelected.add(id);
+    else state.deletedSelected.delete(id);
+    lastDeletedSelectedId = id;
+    updateDeletedSelectionState();
+  };
+  tbody.onclick = (event) => {
+    const input = event.target.closest(".deleted-select");
+    if (input) {
       const id = Number(input.dataset.id);
-      if (input.checked) state.deletedSelected.add(id);
-      else state.deletedSelected.delete(id);
-      updateDeletedSelectionState();
-    });
-  });
-  document.querySelectorAll("#deletedView .copy-cell").forEach((cell) => {
-    cell.addEventListener("click", () => copyText(cell.dataset.copy, "落地信息已复制"));
-  });
-  el("deletedRows").onclick = (event) => {
+      if (event.shiftKey && lastDeletedSelectedId !== null && lastDeletedSelectedId !== id) {
+        const allInputs = Array.from(tbody.querySelectorAll(".deleted-select"));
+        const lastIdx = allInputs.findIndex((elItem) => Number(elItem.dataset.id) === lastDeletedSelectedId);
+        const currIdx = allInputs.findIndex((elItem) => Number(elItem.dataset.id) === id);
+        if (lastIdx !== -1 && currIdx !== -1) {
+          const [sIdx, eIdx] = [Math.min(lastIdx, currIdx), Math.max(lastIdx, currIdx)];
+          for (let i = sIdx; i <= eIdx; i++) {
+            const target = allInputs[i];
+            const tId = Number(target.dataset.id);
+            target.checked = input.checked;
+            if (input.checked) state.deletedSelected.add(tId);
+            else state.deletedSelected.delete(tId);
+          }
+          updateDeletedSelectionState();
+        }
+      }
+      lastDeletedSelectedId = id;
+      return;
+    }
+    const copyCell = event.target.closest(".copy-cell");
+    if (copyCell) {
+      const val = copyCell.dataset.copy || "";
+      copyText(val, val ? `已复制落地：${val}` : "落地信息已复制");
+      return;
+    }
+    const testOneBtn = event.target.closest(".deleted-test-one");
+    if (testOneBtn) {
+      const id = Number(testOneBtn.dataset.id);
+      const item = state.deleted.find((r) => r.id === id);
+      if (item) runDeletedOutboundsTest([item]);
+      return;
+    }
     const button = event.target.closest("button[data-deleted-action]");
     if (!button) return;
     const id = Number(button.dataset.id);
     if (button.dataset.deletedAction === "detail") showDeletedDetail(id);
-    if (button.dataset.deletedAction === "restore") restoreDeleted(id);
+    else if (button.dataset.deletedAction === "restore") restoreDeleted(id);
+    else if (button.dataset.deletedAction === "delete") deleteSingleDeleted(id);
   };
 }
 
-function updateDeletedSelectionState() {
+function updateDeletedSelectionState(filteredList = null) {
   setText("deletedSelectedCount", state.deletedSelected.size);
   ["copyDeletedOutboundBtn", "testDeletedOutboundBtn", "batchRestoreDeletedBtn", "batchDeleteDeletedBtn"].forEach((id) => {
     const button = el(id);
-    if (button) button.disabled = state.deletedSelected.size === 0;
+    if (button) button.disabled = state.deletedSelected.size === 0 || Boolean(state.deletedTesting && id === "testDeletedOutboundBtn");
   });
-  const ids = Array.from(document.querySelectorAll(".deleted-select")).map((input) => Number(input.dataset.id));
+  const clearBtn = el("clearDeletedSelectionBtn");
+  if (clearBtn) clearBtn.disabled = state.deletedSelected.size === 0;
+  const filtered = Array.isArray(filteredList) ? filteredList : getFilteredDeletedRecords();
   const selectAll = el("selectAllDeletedInput");
-  if (selectAll) selectAll.checked = ids.length > 0 && ids.every((id) => state.deletedSelected.has(id));
+  if (selectAll) {
+    selectAll.checked = filtered.length > 0 && filtered.every((item) => state.deletedSelected.has(item.id));
+  }
 }
 
 function showDeletedDetail(id) {
   const item = state.deleted.find((record) => record.id === id);
-  if (item) showDetail("删除详情", item);
+  if (!item) return;
+  showDetail(`删除记录详情：${item.node_tag || item.filename || id}`, {
+    记录ID: item.id,
+    删除时间: item.deleted_at || "-",
+    所属VPS: `${item.vps_alias || "-"} (${item.vps_ip || "-"})`,
+    节点组: item.node_group || "-",
+    节点标签: item.node_tag || item.filename || "-",
+    协议与入站端口: `${deletedProtocol(item)} :${deletedInboundPort(item) || "-"}`,
+    完整落地代理: deletedOutboundText(item) || "直连 / 无落地代理",
+    节点原始配置: item.config_json || {},
+  });
 }
 
 function copySelectedDeletedOutbounds() {
-  const text = state.deleted
-    .filter((item) => state.deletedSelected.has(item.id))
-    .map(deletedOutboundText)
-    .filter(Boolean)
-    .join("\n");
-  copyText(text, "出站信息已复制");
+  const seen = new Set();
+  const lines = [];
+  for (const item of state.deleted) {
+    if (!state.deletedSelected.has(item.id)) continue;
+    const text = deletedOutboundText(item);
+    if (text && !seen.has(text)) {
+      seen.add(text);
+      lines.push(text);
+    }
+  }
+  copyText(lines.join("\n"), lines.length ? `已复制 ${lines.length} 条去重落地 SOCKS5` : "所选记录无落地代理信息");
+}
+
+async function runDeletedOutboundsTest(items) {
+  if (!Array.isArray(items) || !items.length) return showToast("没有可检测的记录");
+  if (state.deletedTesting) return showToast("正在执行落地检测，请稍候或点击停止");
+
+  const lineToIds = new Map();
+  let noOutboundCount = 0;
+  for (const item of items) {
+    const text = deletedOutboundText(item);
+    if (!text) {
+      state.deletedLatencyResults.set(item.id, { success: false, message: "直连/无落地" });
+      noOutboundCount++;
+      continue;
+    }
+    state.deletedLatencyResults.set(item.id, { testing: true });
+    const list = lineToIds.get(text) || [];
+    list.push(item.id);
+    lineToIds.set(text, list);
+  }
+  renderDeleted();
+  const uniqueLines = Array.from(lineToIds.keys());
+  if (!uniqueLines.length) {
+    showToast(`所选 ${noOutboundCount} 条均为直连/无落地节点`);
+    return;
+  }
+
+  state.deletedTesting = true;
+  const pageBtn = el("testPageDeletedOutboundBtn");
+  const selBtn = el("testDeletedOutboundBtn");
+  const cancelBtn = el("cancelDeletedTestBtn");
+  const oldPageText = pageBtn?.textContent || "检测当页落地";
+  if (pageBtn) {
+    pageBtn.disabled = true;
+    pageBtn.textContent = `检测中 0/${uniqueLines.length}`;
+  }
+  if (selBtn) selBtn.disabled = true;
+  if (cancelBtn) cancelBtn.classList.remove("hidden");
+
+  let finishedLines = 0;
+  let renderTimer = null;
+  const scheduleRender = () => {
+    if (renderTimer) return;
+    renderTimer = setTimeout(() => {
+      renderTimer = null;
+      renderDeleted();
+    }, 80);
+  };
+
+  EventsOff("proxy:item");
+  EventsOn("proxy:item", (resItem) => {
+    const lineKey = String(resItem?.line || "").trim();
+    const targetIds = lineToIds.get(lineKey);
+    if (targetIds) {
+      finishedLines++;
+      targetIds.forEach((id) => state.deletedLatencyResults.set(id, resItem));
+      if (pageBtn) pageBtn.textContent = `检测中 ${Math.min(finishedLines, uniqueLines.length)}/${uniqueLines.length}`;
+      scheduleRender();
+    }
+  });
+
+  try {
+    const response = await api.TestProxyNodes({
+      target: "local",
+      nodes: uniqueLines.join("\n"),
+      concurrency: Math.min(12, Math.max(1, uniqueLines.length)),
+    });
+    const { items: finalItems } = normalizeProxyDetectResponse(response);
+    finalItems.forEach((resItem, idx) => {
+      const key = String(resItem?.line || uniqueLines[idx] || "").trim();
+      const ids = lineToIds.get(key) || (uniqueLines[idx] ? lineToIds.get(uniqueLines[idx]) : null);
+      if (ids) ids.forEach((id) => state.deletedLatencyResults.set(id, resItem));
+    });
+    // 若用户中途点击了“停止检测”，将仍处于 testing 的项恢复为未检测
+    for (const ids of lineToIds.values()) {
+      for (const id of ids) {
+        if (state.deletedLatencyResults.get(id)?.testing) {
+          state.deletedLatencyResults.delete(id);
+        }
+      }
+    }
+    let ok = 0;
+    let fail = 0;
+    for (const item of items) {
+      const r = state.deletedLatencyResults.get(item.id);
+      if (!r) continue;
+      if (r.success) ok++;
+      else fail++;
+    }
+    showToast(`落地检测完成：正常 ${ok} 条，失败 ${fail} 条`);
+  } catch (error) {
+    for (const ids of lineToIds.values()) {
+      for (const id of ids) {
+        if (state.deletedLatencyResults.get(id)?.testing) {
+          state.deletedLatencyResults.set(id, { success: false, message: frontendErrorMessage(error, "检测失败") });
+        }
+      }
+    }
+    showToast(`落地检测异常：${frontendErrorMessage(error, "检测失败")}`);
+  } finally {
+    EventsOff("proxy:item");
+    if (renderTimer) {
+      clearTimeout(renderTimer);
+      renderTimer = null;
+    }
+    state.deletedTesting = false;
+    if (pageBtn) {
+      pageBtn.disabled = false;
+      pageBtn.textContent = oldPageText;
+    }
+    if (cancelBtn) cancelBtn.classList.add("hidden");
+    renderDeleted();
+  }
 }
 
 async function testSelectedDeletedOutbounds() {
   const selected = state.deleted.filter((item) => state.deletedSelected.has(item.id));
-  if (!selected.length) return;
-  selected.forEach((item) => state.deletedLatencyResults.set(item.id, { testing: true }));
+  await runDeletedOutboundsTest(selected);
+}
+
+async function testPageDeletedOutbounds() {
+  const filtered = getFilteredDeletedRecords();
+  const start = (state.deletedPage - 1) * state.deletedPageSize;
+  const pageItems = filtered.slice(start, start + state.deletedPageSize);
+  await runDeletedOutboundsTest(pageItems);
+}
+
+function selectDeletedByTestStatus(wantSuccess) {
+  const filtered = getFilteredDeletedRecords();
+  let matched = 0;
+  state.deletedSelected.clear();
+  for (const item of filtered) {
+    const res = state.deletedLatencyResults.get(item.id);
+    if (!res || res.testing) continue;
+    if (Boolean(res.success) === wantSuccess) {
+      state.deletedSelected.add(item.id);
+      matched++;
+    }
+  }
   renderDeleted();
-  for (const item of selected) {
-    const text = deletedOutboundText(item);
-    if (!text) {
-      state.deletedLatencyResults.set(item.id, { success: false, message: "无落地" });
-      renderDeleted();
-      continue;
-    }
-    try {
-      const response = await api.TestProxyNodes({ target: "local", nodes: text, concurrency: 1 });
-      const { items } = normalizeProxyDetectResponse(response);
-      state.deletedLatencyResults.set(item.id, items[0] || { success: false, message: "未返回结果" });
-    } catch (error) {
-      state.deletedLatencyResults.set(item.id, { success: false, message: frontendErrorMessage(error, "检测失败") });
-    }
-    renderDeleted();
+  if (!matched) {
+    showToast(wantSuccess ? "当前列表暂无检测正常的记录，请先点击“检测当页落地”" : "当前列表暂无检测失败的记录");
+  } else {
+    showToast(`已勾选 ${matched} 条检测${wantSuccess ? "正常" : "失败"}的记录`);
   }
 }
 function applyRestoredNodes(result, ids) {
@@ -5447,21 +5741,57 @@ async function batchRestoreDeleted() {
   await refreshNodesAfterChange();
 }
 
+async function deleteSingleDeleted(id) {
+  const item = state.deleted.find((r) => r.id === id);
+  const label = item ? `${item.vps_alias || ""} / ${item.node_tag || item.filename || id}` : `#${id}`;
+  if (!await appConfirm(`确认永久删除记录「${label}」吗？永久删除后无法恢复。`, "永久删除记录")) return;
+  const result = await api.DeleteDeletedRecords([id], "确认删除");
+  if (!result?.success) return showToast(result?.message || "永久删除失败");
+  state.deleted = state.deleted.filter((r) => r.id !== id);
+  state.deletedSelected.delete(id);
+  state.deletedLatencyResults.delete(id);
+  renderDeleted();
+  showToast("记录已永久删除");
+}
+
 async function batchDeleteDeleted() {
   const ids = Array.from(state.deletedSelected);
   if (!ids.length) return;
-  if (!await appConfirm(`确认永久删除 ${ids.length} 条删除记录吗？`, "批量永久删除")) return;
-  const text = await appPrompt("为避免误删，请输入：确认删除", "批量永久删除");
-  if (!text) return;
-  const result = await api.DeleteDeletedRecords(ids, text);
-  showToast(result.message);
-  state.deletedSelected.clear();
-  await loadDeleted();
+  if (!await appConfirm(`确认永久删除选中的 ${ids.length} 条记录吗？永久删除后无法恢复。`, "批量永久删除")) return;
+  const result = await api.DeleteDeletedRecords(ids, "确认删除");
+  if (!result?.success) return showToast(result?.message || "批量永久删除失败");
+  const idSet = new Set(ids);
+  state.deleted = state.deleted.filter((r) => !idSet.has(r.id));
+  ids.forEach((id) => {
+    state.deletedSelected.delete(id);
+    state.deletedLatencyResults.delete(id);
+  });
+  renderDeleted();
+  showToast(`已永久删除 ${result.count || ids.length} 条记录`);
 }
 async function loadHealth() {
   state.health = await api.GetHealthStatus();
   const rows = state.health.map((item) => `<tr><td>${escapeHtml(item.vps_alias)}</td><td>${escapeHtml(item.vps_ip)}</td><td>${escapeHtml(item.node_group)}</td><td>${escapeHtml(item.node_tag)}</td><td>${escapeHtml(item.inbound_port)}</td><td>${escapeHtml(item.fail_count)}</td><td>${escapeHtml(item.last_checked_at)}</td><td>${escapeHtml(item.last_message)}</td></tr>`).join("");
   el("healthRows").innerHTML = rows || `<tr><td colspan="8" class="muted center">暂无连续失败记录</td></tr>`;
+  const healthBtn = el("healthRecordsBtn");
+  if (healthBtn) {
+    const failTotal = state.health.filter((h) => Number(h.fail_count) > 0).length;
+    healthBtn.textContent = failTotal > 0 ? `失败记录 (${failTotal})` : "失败记录";
+  }
+}
+function updateAutoDeleteBadge(settings) {
+  const badge = el("autoDeleteStatusBadge");
+  const toggleBtn = el("scheduleToggleBtn");
+  const enabled = Boolean(settings?.enabled);
+  if (badge) {
+    badge.className = enabled ? "badge success" : "badge muted";
+    badge.textContent = enabled
+      ? `已启用 · 每日 ${settings.check_time || "03:00"} · 连续失败 ${settings.failure_days || 3} 次移入回收`
+      : "定时未启用";
+  }
+  if (toggleBtn) {
+    toggleBtn.textContent = enabled ? "停用定时" : "启用定时";
+  }
 }
 async function loadAutoDeleteSettings() {
   const settings = await api.GetAutoDeleteSettings();
@@ -5470,6 +5800,7 @@ async function loadAutoDeleteSettings() {
   el("autoCheckTime").value = settings.check_time || "03:00";
   el("autoConcurrency").value = settings.concurrency || 10;
   el("autoTimezone").value = settings.timezone || "Asia/Shanghai";
+  updateAutoDeleteBadge(settings);
 }
 async function saveAutoDeleteSettings() {
   const settings = await api.SaveAutoDeleteSettings({ enabled: el("autoEnabled").value === "1", failure_days: Number(el("autoFailureDays").value || 3), check_time: el("autoCheckTime").value, timezone: el("autoTimezone").value || "Asia/Shanghai", concurrency: Number(el("autoConcurrency").value || 10) });
@@ -5478,6 +5809,7 @@ async function saveAutoDeleteSettings() {
   el("autoCheckTime").value = settings.check_time || "03:00";
   el("autoConcurrency").value = settings.concurrency || 10;
   el("autoTimezone").value = settings.timezone || "Asia/Shanghai";
+  updateAutoDeleteBadge(settings);
   showToast("自动删除设置已保存");
 }
 async function runAutoDelete() {
@@ -5680,14 +6012,34 @@ on("exportConnectionBtn", "click", exportConnections);
 on("clearConnectionBtn", "click", clearConnections);
 on("saveRuleBtn", "click", saveRule);
 on("applyRuleBtn", "click", applyRule);
+const renderDeletedDebounced = debounce(() => {
+  state.deletedPage = 1;
+  renderDeleted();
+}, 120);
+["deletedFilterAlias", "deletedFilterIp", "deletedFilterGroup", "deletedFilterKeyword"].forEach((id) =>
+  on(id, "input", renderDeletedDebounced),
+);
+on("deletedFilterStatus", "change", () => {
+  state.deletedPage = 1;
+  renderDeleted();
+});
 on("reloadDeletedBtn", "click", () => { state.deletedPage = 1; renderDeleted(); });
 on("resetDeletedBtn", "click", () => {
-  ["deletedFilterAlias", "deletedFilterIp", "deletedFilterGroup"].forEach((id) => { el(id).value = ""; });
+  ["deletedFilterAlias", "deletedFilterIp", "deletedFilterGroup", "deletedFilterKeyword", "deletedFilterStatus"].forEach((id) => {
+    if (el(id)) el(id).value = "";
+  });
   state.deletedPage = 1;
   renderDeleted();
 });
 on("refreshDeletedBtn", "click", loadDeleted);
 on("saveAutoDeleteBtn", "click", saveAutoDeleteSettings);
+on("toggleAutoSettingsBtn", "click", () => {
+  const panel = el("deletedAutoSettingsBody");
+  const btn = el("toggleAutoSettingsBtn");
+  if (!panel) return;
+  const hidden = panel.classList.toggle("hidden");
+  if (btn) btn.setAttribute("aria-expanded", hidden ? "false" : "true");
+});
 on("scheduleToggleBtn", "click", async () => {
   el("autoEnabled").value = el("autoEnabled").value === "1" ? "0" : "1";
   await saveAutoDeleteSettings();
@@ -5715,14 +6067,28 @@ on("confirmOkBtn", "click", () => {
   closeConfirmModal(input.classList.contains("hidden") ? true : input.value);
 });
 on("selectAllDeletedInput", "change", () => {
-  document.querySelectorAll(".deleted-select").forEach((input) => {
-    const id = Number(input.dataset.id);
-    input.checked = el("selectAllDeletedInput").checked;
-    if (input.checked) state.deletedSelected.add(id);
-    else state.deletedSelected.delete(id);
+  const checked = Boolean(el("selectAllDeletedInput")?.checked);
+  const filtered = getFilteredDeletedRecords();
+  filtered.forEach((item) => {
+    if (checked) state.deletedSelected.add(item.id);
+    else state.deletedSelected.delete(item.id);
   });
+  document.querySelectorAll(".deleted-select").forEach((input) => {
+    input.checked = state.deletedSelected.has(Number(input.dataset.id));
+  });
+  updateDeletedSelectionState(filtered);
+});
+on("clearDeletedSelectionBtn", "click", () => {
+  state.deletedSelected.clear();
+  document.querySelectorAll(".deleted-select").forEach((input) => { input.checked = false; });
   updateDeletedSelectionState();
 });
+on("testPageDeletedOutboundBtn", "click", testPageDeletedOutbounds);
+on("cancelDeletedTestBtn", "click", () => {
+  if (typeof api.CancelProxyDetect === "function") api.CancelProxyDetect();
+});
+on("selectOkDeletedBtn", "click", () => selectDeletedByTestStatus(true));
+on("selectFailDeletedBtn", "click", () => selectDeletedByTestStatus(false));
 on("copyDeletedOutboundBtn", "click", copySelectedDeletedOutbounds);
 on("testDeletedOutboundBtn", "click", testSelectedDeletedOutbounds);
 on("batchRestoreDeletedBtn", "click", batchRestoreDeleted);

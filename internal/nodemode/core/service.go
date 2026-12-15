@@ -150,9 +150,11 @@ type NodeSummary struct {
 	Type         string `json:"type"`
 	Host         string `json:"host"`
 	ListenPort   int    `json:"listenPort"`
-	Outbound     string `json:"outbound"`
-	OutboundIP   string `json:"outboundIp"`
-	OutboundPort int    `json:"outboundPort"`
+	Outbound         string `json:"outbound"`
+	OutboundIP       string `json:"outboundIp"`
+	OutboundPort     int    `json:"outboundPort"`
+	OutboundUsername string `json:"outboundUsername,omitempty"`
+	OutboundPassword string `json:"outboundPassword,omitempty"`
 	ServerName   string `json:"serverName"`
 	UUID         string `json:"uuid"`
 	Username     string `json:"username"`
@@ -1080,10 +1082,27 @@ func parseNode(alias, fileName string, data json.RawMessage) NodeSummary {
 	}
 	node.Reality = node.Type == "vless" && node.PublicKey != ""
 	if outbounds, ok := obj["outbounds"].([]interface{}); ok && len(outbounds) > 0 {
-		if outbound, ok := outbounds[0].(map[string]interface{}); ok {
+		targetIdx := 0
+		if editableIdx := findEditableOutboundIndex(obj); editableIdx >= 0 && editableIdx < len(outbounds) {
+			targetIdx = editableIdx
+		}
+		if outbound, ok := outbounds[targetIdx].(map[string]interface{}); ok {
 			node.Outbound = asString(outbound["type"])
 			node.OutboundIP = asString(outbound["server"])
 			node.OutboundPort = asInt(outbound["server_port"])
+			if node.OutboundPort <= 0 {
+				node.OutboundPort = asInt(outbound["port"])
+			}
+			node.OutboundUsername = asString(outbound["username"])
+			node.OutboundPassword = asString(outbound["password"])
+			if node.OutboundUsername == "" && node.OutboundPassword == "" {
+				if users, ok := outbound["users"].([]interface{}); ok && len(users) > 0 {
+					if u, ok := users[0].(map[string]interface{}); ok {
+						node.OutboundUsername = asString(u["username"])
+						node.OutboundPassword = asString(u["password"])
+					}
+				}
+			}
 		}
 	}
 	if node.Tag == "" {

@@ -3,8 +3,10 @@ package core
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -145,7 +147,7 @@ func (s *Service) GetDeletedRecords() ([]DeletedRecord, error) {
 		return nil, err
 	}
 	defer release()
-	rows, err := db.Query(`select id,coalesce(vps_alias,''),coalesce(vps_ip,''),coalesce(node_group,''),coalesce(node_tag,''),coalesce(filename,''),coalesce(inbound_port,0),coalesce(config_json,'{}'),coalesce(deleted_at,'') from deleted_records order by id desc limit 1000`)
+	rows, err := db.Query(`select id,coalesce(vps_alias,''),coalesce(vps_ip,''),coalesce(node_group,''),coalesce(node_tag,''),coalesce(filename,''),coalesce(inbound_port,0),coalesce(config_json,'{}'),coalesce(deleted_at,'') from deleted_records order by id desc limit 5000`)
 	if err != nil {
 		return nil, err
 	}
@@ -358,25 +360,72 @@ func (s *Service) restoreDeletedRecordsBatch(ids []int) (OperationResult, error)
 	}
 	unlock := s.lockNodeConfigAliases(aliases...)
 	defer unlock()
+	isSingle := len(ids) == 1
 	configsByAlias := map[string]map[string]map[string]any{}
+	acceptedByAlias := map[string][]restoreItem{}
+	acceptedItems := make([]restoreItem, 0, len(items))
+	conflicts := []string{}
+
 	for alias, group := range byAlias {
 		configs, err := s.loadNodeConfigMap(alias)
 		if err != nil {
 			return OperationResult{}, err
 		}
-		seen := map[string]bool{}
+		usedPorts := map[int]string{}
+		for existingFile, existingCfg := range configs {
+			if p := extractListenPort(existingCfg); p > 0 {
+				usedPorts[p] = existingFile
+			}
+		}
+		seenFiles := map[string]bool{}
 		for _, item := range group {
 			if _, exists := configs[item.filename]; exists {
-				return OperationResult{Success: false, Message: "同名节点已存在，无法恢复：" + alias + " / " + item.filename}, nil
+				msg := "同名节点已存在，无法恢复：" + alias + " / " + item.filename
+				if isSingle {
+					return OperationResult{Success: false, Message: msg}, nil
+				}
+				conflicts = append(conflicts, msg)
+				continue
 			}
-			if seen[item.filename] {
-				return OperationResult{Success: false, Message: "存在重复删除记录，无法恢复：" + alias + " / " + item.filename}, nil
+			if seenFiles[item.filename] {
+				msg := "存在重复删除记录，已跳过重复项：" + alias + " / " + item.filename
+				if isSingle {
+					return OperationResult{Success: false, Message: "存在重复删除记录，无法恢复：" + alias + " / " + item.filename}, nil
+				}
+				conflicts = append(conflicts, msg)
+				continue
 			}
-			seen[item.filename] = true
+			port := extractListenPort(item.config)
+			if port > 0 {
+				if occupiedBy, occupied := usedPorts[port]; occupied {
+					msg := fmt.Sprintf("入站端口 %d 已被 %s 占用，无法恢复：%s / %s", port, occupiedBy, alias, item.filename)
+					if isSingle {
+						return OperationResult{Success: false, Message: msg}, nil
+					}
+					conflicts = append(conflicts, msg)
+					continue
+				}
+				usedPorts[port] = item.filename
+			}
+			seenFiles[item.filename] = true
+			acceptedByAlias[alias] = append(acceptedByAlias[alias], item)
+			acceptedItems = append(acceptedItems, item)
 		}
 		configsByAlias[alias] = configs
 	}
-	for alias, group := range byAlias {
+
+	if len(acceptedItems) == 0 {
+		msg := "没有可恢复的节点"
+		if len(conflicts) > 0 {
+			msg = conflicts[0]
+			if len(conflicts) > 1 {
+				msg = fmt.Sprintf("全部 %d 条记录均存在冲突，无法恢复（首条：%s）", len(conflicts), conflicts[0])
+			}
+		}
+		return OperationResult{Success: false, Message: msg}, nil
+	}
+
+	for alias, group := range acceptedByAlias {
 		configs := configsByAlias[alias]
 		for _, item := range group {
 			configs[item.filename] = item.config
@@ -395,7 +444,7 @@ func (s *Service) restoreDeletedRecordsBatch(ids []int) (OperationResult, error)
 		return OperationResult{}, err
 	}
 	restored := []string{}
-	for _, item := range items {
+	for _, item := range acceptedItems {
 		if _, err := stmt.Exec(item.id); err != nil {
 			_ = stmt.Close()
 			_ = tx.Rollback()
@@ -407,7 +456,11 @@ func (s *Service) restoreDeletedRecordsBatch(ids []int) (OperationResult, error)
 	if err := tx.Commit(); err != nil {
 		return OperationResult{}, err
 	}
-	return OperationResult{Success: true, Message: "恢复完成", Count: len(restored), Items: restored}, nil
+	msg := "恢复完成：已恢复 " + strconv.Itoa(len(restored)) + " 条记录"
+	if len(conflicts) > 0 {
+		msg = fmt.Sprintf("已恢复 %d 条，跳过 %d 条冲突记录", len(restored), len(conflicts))
+	}
+	return OperationResult{Success: true, Message: msg, Count: len(restored), Items: restored}, nil
 }
 func (s *Service) openDB() (*sql.DB, error) {
 	path := filepath.Join(s.dataDir, "sb_admin.db")

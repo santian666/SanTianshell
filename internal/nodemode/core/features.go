@@ -223,9 +223,27 @@ func (s *Service) runAutoDeleteCheck(vpsAlias string, scheduled bool) (AutoDelet
 		return AutoDeleteRunResult{Success: true, Message: "自动删除未启用"}, nil
 	}
 
-	nodes, err := s.GetNodes(vpsAlias)
+	allNodes, err := s.GetNodes(vpsAlias)
 	if err != nil {
 		return AutoDeleteRunResult{}, err
+	}
+	nodes := make([]NodeSummary, 0, len(allNodes))
+	skippedDirect := 0
+	for _, node := range allNodes {
+		outType := strings.ToLower(strings.TrimSpace(node.Outbound))
+		if (outType == "" || outType == "direct" || outType == "block" || outType == "dns") &&
+			strings.TrimSpace(node.OutboundIP) == "" && node.OutboundPort <= 0 {
+			skippedDirect++
+			continue
+		}
+		nodes = append(nodes, node)
+	}
+	if len(nodes) == 0 {
+		msg := "检测完成：当前无配置落地代理的节点需要检查（直连节点已自动跳过）"
+		if skippedDirect == 0 {
+			msg = "检测完成：当前没有可检测的节点"
+		}
+		return AutoDeleteRunResult{Success: true, Message: msg, Total: 0, Failed: 0, Deleted: 0, Items: []HealthStatus{}}, nil
 	}
 	db, release, err := s.acquireDB()
 	if err != nil {
@@ -239,6 +257,9 @@ func (s *Service) runAutoDeleteCheck(vpsAlias string, scheduled bool) (AutoDelet
 	checks := make([]CheckResult, len(nodes))
 	jobs := make(chan int)
 	workerCount := settings.Concurrency
+	if workerCount <= 0 {
+		workerCount = 10
+	}
 	if workerCount > len(nodes) {
 		workerCount = len(nodes)
 	}
@@ -249,7 +270,7 @@ func (s *Service) runAutoDeleteCheck(vpsAlias string, scheduled bool) (AutoDelet
 			defer checkWG.Done()
 			for index := range jobs {
 				node := nodes[index]
-				checks[index] = s.TestTCP(firstNonEmpty(node.OutboundIP, "127.0.0.1"), node.OutboundPort)
+				checks[index] = s.checkNodeOutboundHealth(node)
 			}
 		}()
 	}
@@ -314,11 +335,74 @@ func (s *Service) runAutoDeleteCheck(vpsAlias string, scheduled bool) (AutoDelet
 			_ = delTx.Commit()
 		}
 	}
-	message := fmt.Sprintf("检测完成：检查 %d 个，失败 %d 个，转入删除记录 %d 个。本次只修改本地配置，未改动远端服务器", len(nodes), len(failedItems), deleted)
+	skipNote := ""
+	if skippedDirect > 0 {
+		skipNote = fmt.Sprintf("（已跳过直连节点 %d 个）", skippedDirect)
+	}
+	message := fmt.Sprintf("检测完成：检查 %d 个%s，失败 %d 个，转入删除记录 %d 个。本次只修改本地配置，未改动远端服务器", len(nodes), skipNote, len(failedItems), deleted)
 	if scheduled {
-		message = fmt.Sprintf("定时检测完成：检查 %d 个，失败 %d 个，转入删除记录 %d 个。本次只修改本地配置，未改动远端服务器", len(nodes), len(failedItems), deleted)
+		message = fmt.Sprintf("定时检测完成：检查 %d 个%s，失败 %d 个，转入删除记录 %d 个。本次只修改本地配置，未改动远端服务器", len(nodes), skipNote, len(failedItems), deleted)
 	}
 	return AutoDeleteRunResult{Success: true, Message: message, Total: len(nodes), Failed: len(failedItems), Deleted: deleted, Items: failedItems}, nil
+}
+
+func (s *Service) checkNodeOutboundHealth(node NodeSummary) CheckResult {
+	host := strings.TrimSpace(node.OutboundIP)
+	if host == "" || node.OutboundPort <= 0 {
+		return CheckResult{Success: false, Message: "落地地址或端口为空"}
+	}
+	if !strings.EqualFold(strings.TrimSpace(node.Outbound), "socks") {
+		return s.TestTCP(host, node.OutboundPort)
+	}
+	start := time.Now()
+	addr := net.JoinHostPort(host, strconv.Itoa(node.OutboundPort))
+	conn, err := net.DialTimeout("tcp", addr, 6*time.Second)
+	if err != nil {
+		return CheckResult{Success: false, Message: fmt.Sprintf("TCP 连接失败: %v", err)}
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(6 * time.Second))
+
+	hasAuth := node.OutboundUsername != "" || node.OutboundPassword != ""
+	var greeting []byte
+	if hasAuth {
+		greeting = []byte{0x05, 0x02, 0x00, 0x02}
+	} else {
+		greeting = []byte{0x05, 0x01, 0x00}
+	}
+	if _, err := conn.Write(greeting); err != nil {
+		return CheckResult{Success: false, Message: fmt.Sprintf("SOCKS5 握手发送失败: %v", err)}
+	}
+	methodResp := make([]byte, 2)
+	if _, err := io.ReadFull(conn, methodResp); err != nil {
+		return CheckResult{Success: false, Message: fmt.Sprintf("SOCKS5 握手无响应: %v", err)}
+	}
+	if methodResp[0] != 0x05 || methodResp[1] == 0xFF {
+		return CheckResult{Success: false, Message: "SOCKS5 握手被拒绝"}
+	}
+	if methodResp[1] == 0x02 {
+		uBytes := []byte(node.OutboundUsername)
+		pBytes := []byte(node.OutboundPassword)
+		if len(uBytes) > 255 || len(pBytes) > 255 {
+			return CheckResult{Success: false, Message: "SOCKS5 账号或密码长度超限"}
+		}
+		authReq := make([]byte, 0, 3+len(uBytes)+len(pBytes))
+		authReq = append(authReq, 0x01, byte(len(uBytes)))
+		authReq = append(authReq, uBytes...)
+		authReq = append(authReq, byte(len(pBytes)))
+		authReq = append(authReq, pBytes...)
+		if _, err := conn.Write(authReq); err != nil {
+			return CheckResult{Success: false, Message: fmt.Sprintf("SOCKS5 认证发送失败: %v", err)}
+		}
+		authResp := make([]byte, 2)
+		if _, err := io.ReadFull(conn, authResp); err != nil {
+			return CheckResult{Success: false, Message: fmt.Sprintf("SOCKS5 认证无响应: %v", err)}
+		}
+		if authResp[1] != 0x00 {
+			return CheckResult{Success: false, Message: "SOCKS5 账号密码认证失败"}
+		}
+	}
+	return CheckResult{Success: true, Message: "SOCKS5 正常", Latency: time.Since(start).Milliseconds()}
 }
 
 func (s *Service) moveNodesToDeletedRecords(alias string, filenames []string) (int, error) {

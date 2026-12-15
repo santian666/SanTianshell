@@ -212,8 +212,46 @@ p {
 #nodesView .filter-card {
   grid-template-columns: minmax(130px, 1.1fr) minmax(130px, 1fr) minmax(140px, 1.15fr) minmax(150px, 1.2fr) minmax(96px, 0.7fr) auto auto auto;
 }
-#deletedView .filter-card {
-  grid-template-columns: repeat(3, minmax(150px, 1fr)) auto auto;
+#deletedView .filter-card,
+.deleted-filter-card {
+  grid-template-columns: minmax(110px, 0.9fr) minmax(115px, 0.95fr) minmax(110px, 0.9fr) minmax(160px, 1.35fr) minmax(130px, 1fr) auto auto;
+}
+.deleted-auto-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+  margin-bottom: 8px;
+}
+.deleted-auto-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.deleted-auto-meta,
+.deleted-auto-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.deleted-scope-select {
+  width: 150px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+}
+.deleted-settings-grid {
+  grid-template-columns: repeat(5, minmax(110px, 1fr)) auto;
+  margin-top: 8px;
+  margin-bottom: 0 !important;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: 8px 0 2px !important;
+  box-shadow: none;
 }
 .settings-card { grid-template-columns: repeat(5, minmax(130px, 1fr)); }
 .batch-toolbar {
@@ -275,7 +313,49 @@ table {
   min-width: 100%;
   table-layout: fixed;
 }
-.record-table { min-width: 1360px; table-layout: fixed; }
+.record-table {
+  width: 100%;
+  min-width: 100%;
+  table-layout: fixed;
+}
+.record-table th,
+.record-table td {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.record-table th:nth-child(1),
+.record-table td:nth-child(1) {
+  width: 36px;
+  text-align: center;
+}
+.record-table th:nth-child(2),
+.record-table td:nth-child(2) { width: 142px; }
+.record-table th:nth-child(3),
+.record-table td:nth-child(3) { width: 10%; }
+.record-table th:nth-child(4),
+.record-table td:nth-child(4) { width: 9.5%; }
+.record-table th:nth-child(5),
+.record-table td:nth-child(5) { width: 9%; }
+.record-table th:nth-child(6),
+.record-table td:nth-child(6) { width: 12%; }
+.record-table th:nth-child(7),
+.record-table td:nth-child(7) { width: 10.5%; }
+.record-table th:nth-child(8),
+.record-table td:nth-child(8) { width: 11.5%; }
+.record-table th:nth-child(9),
+.record-table td:nth-child(9) { width: 10.5%; }
+.record-table th:nth-child(10),
+.record-table td:nth-child(10) {
+  width: 170px;
+  overflow: visible;
+}
+.deleted-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
 .proxy-result-table {
   min-width: 980px;
   table-layout: fixed;
@@ -396,8 +476,8 @@ td {
   overflow: visible;
 }
 .record-table td:nth-child(8) {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 tbody tr:hover { background: #f8fbff; }
 tbody tr:last-child td { border-bottom: 0; }

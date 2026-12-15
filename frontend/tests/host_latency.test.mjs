@@ -320,3 +320,48 @@ test("中转加速上传文件支持 .xls / .html / .xlsx 表格识别与原位�
   assert.match(nodeMain, /function isMiddleTablePayload\(fileName,\s*bytes,\s*text\)/);
   assert.match(nodeMain, /state\.middleExcelExportFile\s*=\s*result\.file\?\.base64\s*\?\s*result\.file\s*:\s*null/);
 });
+
+test("节点列表点击落地 IP 自动组装完整的 ip:端口:账号:密码 格式用于复制", () => {
+  const nodeMain = readFileSync(fileURLToPath(new URL("../src/node-mode/main.js", import.meta.url)), "utf8");
+  const startFn = nodeMain.indexOf("function formatSocks5Endpoint(");
+  const endFn = nodeMain.indexOf("function nodeKey(");
+  assert.notEqual(startFn, -1);
+  assert.notEqual(endFn, -1);
+  const snippet = nodeMain.slice(startFn, endFn);
+
+  const { outboundFull } = vm.runInNewContext(`(() => { ${snippet} return { outboundFull }; })()`, {});
+  assert.equal(
+    outboundFull({
+      outboundIp: "149.102.33.88",
+      outboundPort: 8536,
+      outboundUsername: "eFEf0MRg5ucj",
+      outboundPassword: "Wzx1z2pM1LrS",
+    }),
+    "149.102.33.88:8536:eFEf0MRg5ucj:Wzx1z2pM1LrS",
+  );
+  assert.equal(
+    outboundFull({
+      outboundIp: "149.102.33.88",
+      outboundPort: 8536,
+      outboundUsername: "",
+      outboundPassword: "",
+    }),
+    "149.102.33.88:8536",
+  );
+  assert.equal(outboundFull({ outboundIp: "", outboundPort: 0 }), "");
+});
+
+test("删除记录页面具备实时关键词状态筛选、当页并发测速、按测速结果快捷勾选与紧凑列宽", () => {
+  const nodeHtml = readFileSync(fileURLToPath(new URL("../src/node-mode/index.html", import.meta.url)), "utf8");
+  const nodeMain = readFileSync(fileURLToPath(new URL("../src/node-mode/main.js", import.meta.url)), "utf8");
+  const nodeStyle = readFileSync(fileURLToPath(new URL("../src/node-mode/style.css", import.meta.url)), "utf8");
+
+  assert.match(nodeHtml, /id="deletedFilterKeyword"/);
+  assert.match(nodeHtml, /id="deletedFilterStatus"/);
+  assert.match(nodeHtml, /id="testPageDeletedOutboundBtn"/);
+  assert.match(nodeHtml, /id="selectOkDeletedBtn"/);
+  assert.match(nodeHtml, /id="selectFailDeletedBtn"/);
+  assert.match(nodeMain, /async function runDeletedOutboundsTest\(items\)/);
+  assert.match(nodeMain, /function selectDeletedByTestStatus\(wantSuccess\)/);
+  assert.match(nodeStyle, /\.record-table\s*\{[\s\S]*width:\s*100%[\s\S]*min-width:\s*100%[\s\S]*table-layout:\s*fixed/);
+});

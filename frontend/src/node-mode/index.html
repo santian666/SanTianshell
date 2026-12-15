@@ -269,24 +269,39 @@
       </section>
 
       <section class="view-panel hidden" id="deletedView">
-        <div class="settings-card">
-          <label>定时执行<select id="autoEnabled"><option value="1">启用</option><option value="0">停用</option></select></label>
-          <label>连续失败天数<input id="autoFailureDays" type="number" value="3" /></label>
-          <label>检测时间<input id="autoCheckTime" type="time" value="03:00" /></label>
-          <label>并发<input id="autoConcurrency" type="number" value="10" min="1" max="100" /></label>
-          <label>时区<input id="autoTimezone" value="Asia/Shanghai" /></label>
-          <button class="btn secondary" id="scheduleToggleBtn">定时切换</button>
-          <button class="btn secondary" id="healthRecordsBtn">失败记录</button>
-          <label>立即执行范围<input id="runNowVpsInput" placeholder="可选：VPS 别名" /></label>
-          <button class="btn warning" id="runAutoDeleteBtn">立即执行</button>
-          <button class="btn primary" id="saveAutoDeleteBtn">保存配置</button>
+        <div class="deleted-auto-card">
+          <div class="deleted-auto-bar">
+            <div class="deleted-auto-meta">
+              <strong>自动清理故障落地</strong>
+              <span class="badge muted" id="autoDeleteStatusBadge">未启用</span>
+            </div>
+            <div class="deleted-auto-actions">
+              <select id="runNowVpsInput" class="deleted-scope-select" aria-label="立即检测范围">
+                <option value="">全部 VPS</option>
+              </select>
+              <button class="btn warning small" id="runAutoDeleteBtn" type="button">立即检测</button>
+              <button class="btn secondary small" id="healthRecordsBtn" type="button">失败记录</button>
+              <button class="btn secondary small" id="scheduleToggleBtn" type="button">定时切换</button>
+              <button class="btn secondary small" id="toggleAutoSettingsBtn" type="button" aria-expanded="false">策略设置</button>
+            </div>
+          </div>
+          <div class="settings-card deleted-settings-grid hidden" id="deletedAutoSettingsBody">
+            <label>定时执行<select id="autoEnabled"><option value="1">启用</option><option value="0">停用</option></select></label>
+            <label>连续失败天数<input id="autoFailureDays" type="number" value="3" min="1" max="30" /></label>
+            <label>检测时间<input id="autoCheckTime" type="time" value="03:00" /></label>
+            <label>并发数<input id="autoConcurrency" type="number" value="10" min="1" max="100" /></label>
+            <label>时区<input id="autoTimezone" value="Asia/Shanghai" /></label>
+            <button class="btn primary" id="saveAutoDeleteBtn" type="button">保存配置</button>
+          </div>
         </div>
-        <div class="filter-card">
-          <label>VPS 别名<input id="deletedFilterAlias" placeholder="模糊查询" /></label>
-          <label>VPS IP<input id="deletedFilterIp" placeholder="模糊查询" /></label>
-          <label>节点组<input id="deletedFilterGroup" placeholder="模糊查询" /></label>
-          <button class="btn primary" id="reloadDeletedBtn">查询</button>
-          <button class="btn slate" id="resetDeletedBtn">重置</button>
+        <div class="filter-card deleted-filter-card">
+          <label>VPS 别名<input id="deletedFilterAlias" placeholder="别名筛选" autocomplete="off" /></label>
+          <label>VPS IP<input id="deletedFilterIp" placeholder="服务器 IP" autocomplete="off" /></label>
+          <label>节点组<input id="deletedFilterGroup" placeholder="节点组" autocomplete="off" /></label>
+          <label>落地 / 标签 / 端口<input id="deletedFilterKeyword" placeholder="落地IP、账号、标签或端口" autocomplete="off" /></label>
+          <label>落地状态<select id="deletedFilterStatus"><option value="">全部状态</option><option value="ok">检测正常 (可恢复)</option><option value="fail">检测失败</option><option value="untested">未检测</option></select></label>
+          <button class="btn primary" id="reloadDeletedBtn" type="button">查询</button>
+          <button class="btn slate" id="resetDeletedBtn" type="button">重置</button>
         </div>
         <div class="batch-toolbar">
           <div>
@@ -294,13 +309,18 @@
             <span class="muted" id="deletedSummaryText">正在加载...</span>
           </div>
           <span>已选 <strong id="deletedSelectedCount">0</strong> 条</span>
-          <button class="btn secondary" id="copyDeletedOutboundBtn" disabled>复制出站</button>
-          <button class="btn secondary" id="testDeletedOutboundBtn" disabled>测试落地URL延迟</button>
-          <button class="btn success" id="batchRestoreDeletedBtn" disabled>批量恢复</button>
-          <button class="btn danger" id="batchDeleteDeletedBtn" disabled>批量删除</button>
-          <button class="btn secondary" id="refreshDeletedBtn">刷新</button>
+          <button class="btn primary" id="testPageDeletedOutboundBtn" type="button" title="并发检测当前页所有记录的落地连通性">检测当页落地</button>
+          <button class="btn warning" id="testDeletedOutboundBtn" type="button" disabled>检测已选落地</button>
+          <button class="btn danger hidden" id="cancelDeletedTestBtn" type="button">停止检测</button>
+          <button class="btn outline-success small" id="selectOkDeletedBtn" type="button" title="勾选所有已检测正常的记录">选正常</button>
+          <button class="btn outline-warning small" id="selectFailDeletedBtn" type="button" title="勾选所有已检测失败的记录">选失败</button>
+          <button class="btn success" id="batchRestoreDeletedBtn" type="button" disabled>批量恢复</button>
+          <button class="btn secondary" id="copyDeletedOutboundBtn" type="button" disabled>复制落地</button>
+          <button class="btn danger" id="batchDeleteDeletedBtn" type="button" disabled>批量删除</button>
+          <button class="btn secondary" id="clearDeletedSelectionBtn" type="button">取消选择</button>
+          <button class="btn secondary" id="refreshDeletedBtn" type="button">刷新</button>
         </div>
-        <div class="table-card">
+        <div class="table-card deleted-table-card">
           <table class="record-table">
             <thead>
               <tr>
@@ -310,21 +330,20 @@
                 <th>VPS IP</th>
                 <th>节点组</th>
                 <th>节点标签</th>
-                <th>协议</th>
+                <th>协议 / 端口</th>
                 <th>落地</th>
-                <th>URL延迟</th>
-                <th>详情</th>
-                <th>恢复</th>
+                <th>落地状态</th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody id="deletedRows"></tbody>
           </table>
         </div>
         <div class="pager-row">
-          <button class="btn secondary" id="deletedPrevPageBtn">上一页</button>
+          <button class="btn secondary" id="deletedPrevPageBtn" type="button">上一页</button>
           <span class="muted" id="deletedPageText">第 1 页</span>
           <label class="page-size">每页<select id="deletedPageSize"><option>100</option><option>200</option><option>300</option><option>500</option><option>1000</option></select></label>
-          <button class="btn secondary" id="deletedNextPageBtn">下一页</button>
+          <button class="btn secondary" id="deletedNextPageBtn" type="button">下一页</button>
         </div>
       </section>
 

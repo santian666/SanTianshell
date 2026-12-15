@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1743,6 +1744,152 @@ func TestParseSheetRowsHandlesMissingRefAndEnforcesLimits(t *testing.T) {
 	tooWide := fmt.Sprintf(`<worksheet><sheetData><row r="1"><c r="%s1"><v>1</v></c></row></sheetData></worksheet>`, excelColumnName(maxExcelColumns))
 	if _, err := parseSheetRows(tooWide, nil); err == nil {
 		t.Fatal("超过最大列数限制时应返回错误")
+	}
+}
+
+func TestParseNodeExtractsFullSocksOutboundCredentials(t *testing.T) {
+	raw := []byte(`{
+		"inbounds":[{"type":"anytls","tag":"us-node-1","listen_port":10328}],
+		"outbounds":[
+			{"type":"direct","tag":"direct-out"},
+			{"type":"socks","tag":"proxy-out","server":"149.102.33.88","server_port":8536,"username":"eFEf0MRg5ucj","password":"Wzx1z2pM1LrS"}
+		]
+	}`)
+	summary := parseNode("US-1", "us-node-1.json", raw)
+	if summary.Outbound != "socks" || summary.OutboundIP != "149.102.33.88" || summary.OutboundPort != 8536 {
+		t.Fatalf("出站基础信息提取不符: %+v", summary)
+	}
+	if summary.OutboundUsername != "eFEf0MRg5ucj" || summary.OutboundPassword != "Wzx1z2pM1LrS" {
+		t.Fatalf("出站 SOCKS5 账号密码提取不符: user=%q pass=%q", summary.OutboundUsername, summary.OutboundPassword)
+	}
+}
+
+func TestRunAutoDeleteCheckSkipsDirectNodesAndChecksSocksAuth(t *testing.T) {
+	svc := NewServiceWithDataDir(t.TempDir())
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	socksPort := ln.Addr().(*net.TCPAddr).Port
+
+	// 模拟一个要求账号密码但拒绝错误密码的 SOCKS5 落地服务端
+	go func() {
+		for {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				buf := make([]byte, 64)
+				n, rErr := c.Read(buf)
+				if rErr != nil || n < 2 {
+					return
+				}
+				// 选择 0x02 用户名密码认证
+				_, _ = c.Write([]byte{0x05, 0x02})
+				n, rErr = c.Read(buf)
+				if rErr != nil || n < 5 {
+					return
+				}
+				uLen := int(buf[1])
+				user := string(buf[2 : 2+uLen])
+				pLen := int(buf[2+uLen])
+				pass := string(buf[3+uLen : 3+uLen+pLen])
+				if user == "gooduser" && pass == "goodpass" {
+					_, _ = c.Write([]byte{0x01, 0x00})
+				} else {
+					_, _ = c.Write([]byte{0x01, 0x01})
+				}
+			}(conn)
+		}
+	}()
+
+	configs := map[string]map[string]any{
+		"direct-node.json": {
+			"inbounds":  []any{map[string]any{"type": "vless", "tag": "direct-1", "listen_port": 20101}},
+			"outbounds": []any{map[string]any{"type": "direct", "tag": "direct-out"}},
+		},
+		"good-socks.json": {
+			"inbounds":  []any{map[string]any{"type": "vless", "tag": "socks-ok", "listen_port": 20102}},
+			"outbounds": []any{map[string]any{"type": "socks", "tag": "socks-ok-out", "server": "127.0.0.1", "server_port": socksPort, "username": "gooduser", "password": "goodpass"}},
+		},
+		"bad-socks.json": {
+			"inbounds":  []any{map[string]any{"type": "vless", "tag": "socks-bad", "listen_port": 20103}},
+			"outbounds": []any{map[string]any{"type": "socks", "tag": "socks-bad-out", "server": "127.0.0.1", "server_port": socksPort, "username": "gooduser", "password": "wrongpass"}},
+		},
+	}
+	if err := svc.saveNodeConfigMap("hk-1", configs); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := svc.RunAutoDeleteCheck("hk-1")
+	if err != nil {
+		t.Fatalf("RunAutoDeleteCheck failed: %v", err)
+	}
+	if !res.Success || res.Total != 2 || res.Failed != 1 || res.Deleted != 1 {
+		t.Fatalf("期望仅检查 2 个代理节点且仅删除 1 个认证失败节点，实际: %+v", res)
+	}
+
+	remaining, err := svc.loadNodeConfigMap("hk-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := remaining["direct-node.json"]; !ok {
+		t.Fatal("直连节点不应被自动清理误删")
+	}
+	if _, ok := remaining["good-socks.json"]; !ok {
+		t.Fatal("认证正常的 SOCKS5 节点不应被删除")
+	}
+	if _, ok := remaining["bad-socks.json"]; ok {
+		t.Fatal("认证失败的 SOCKS5 节点应被移入删除记录")
+	}
+}
+
+func TestRestoreDeletedRecordsBatchSkipsPortConflictAndRestoresValid(t *testing.T) {
+	svc := NewServiceWithDataDir(t.TempDir())
+	// 当前线上已有节点占用了 20201 端口
+	liveConfigs := map[string]map[string]any{
+		"live.json": {
+			"inbounds":  []any{map[string]any{"type": "vless", "tag": "live", "listen_port": 20201}},
+			"outbounds": []any{map[string]any{"type": "direct", "tag": "live-out"}},
+		},
+	}
+	if err := svc.saveNodeConfigMap("us-1", liveConfigs); err != nil {
+		t.Fatal(err)
+	}
+
+	deletedItems := map[string]map[string]any{
+		"conflict-port.json": {
+			"inbounds":  []any{map[string]any{"type": "vless", "tag": "old-20201", "listen_port": 20201}},
+			"outbounds": []any{map[string]any{"type": "direct", "tag": "old-out-1"}},
+		},
+		"valid-restore.json": {
+			"inbounds":  []any{map[string]any{"type": "vless", "tag": "old-20202", "listen_port": 20202}},
+			"outbounds": []any{map[string]any{"type": "direct", "tag": "old-out-2"}},
+		},
+	}
+	if err := svc.createDeletedRecords("us-1", deletedItems); err != nil {
+		t.Fatal(err)
+	}
+
+	records, err := svc.GetDeletedRecords()
+	if err != nil || len(records) != 2 {
+		t.Fatalf("expected 2 deleted records, got %d err=%v", len(records), err)
+	}
+
+	res, err := svc.RestoreDeletedRecords([]int{records[0].ID, records[1].ID})
+	if err != nil {
+		t.Fatalf("RestoreDeletedRecords error: %v", err)
+	}
+	if !res.Success || res.Count != 1 {
+		t.Fatalf("期望恢复 1 条无冲突记录并跳过 1 条端口冲突记录，实际: %+v", res)
+	}
+
+	leftDeleted, err := svc.GetDeletedRecords()
+	if err != nil || len(leftDeleted) != 1 || leftDeleted[0].Filename != "conflict-port.json" {
+		t.Fatalf("端口冲突的删除记录应保留在回收站中，实际: %+v", leftDeleted)
 	}
 }
 
