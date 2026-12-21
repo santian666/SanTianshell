@@ -25,19 +25,19 @@ import (
 	"unicode/utf8"
 
 	"santianshell/internal/aiagent"
+	"santianshell/internal/filedialog"
 	"santianshell/internal/rdp"
 	"santianshell/internal/remote"
 	"santianshell/internal/sshprompt"
 	"santianshell/internal/store"
 
-	runtime2 "github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/crypto/pbkdf2"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
-const appVersion = "0.1.70"
+const appVersion = "0.1.71"
 
 const (
 	maxAIModelsResponseSize  = 2 << 20
@@ -799,7 +799,7 @@ func (a *App) SelectDownloadDirectory() (string, error) {
 	if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
 		dir = defaultDownloadDirectory()
 	}
-	return runtime2.OpenDirectoryDialog(ctx, runtime2.OpenDialogOptions{Title: "选择下载保存文件夹", DefaultDirectory: dir})
+	return filedialog.OpenDirectory(ctx, filedialog.OpenOptions{Title: "选择下载保存文件夹", DefaultDirectory: dir})
 }
 func (a *App) GetAppInfo() AppInfo {
 	a.mu.RLock()
@@ -847,7 +847,12 @@ func (a *App) ExportLogs() (resultErr error) {
 	if err != nil {
 		return err
 	}
-	target, err := runtime2.SaveFileDialog(ctx, runtime2.SaveDialogOptions{Title: "导出诊断日志", DefaultFilename: "SanTianShell-logs.zip"})
+	target, err := filedialog.SaveFile(ctx, filedialog.SaveOptions{
+		Title:            "导出诊断日志",
+		DefaultDirectory: defaultDownloadDirectory(),
+		DefaultFilename:  "SanTianShell-logs.zip",
+		Filters:          []filedialog.FileFilter{{DisplayName: "ZIP 压缩包 (*.zip)", Pattern: "*.zip"}},
+	})
 	if err != nil || target == "" {
 		return err
 	}
@@ -1007,7 +1012,13 @@ func (a *App) SelectPrivateKeyFile() (PrivateKeyImport, error) {
 	if err != nil {
 		return PrivateKeyImport{}, err
 	}
-	path, err := runtime2.OpenFileDialog(ctx, runtime2.OpenDialogOptions{Title: "选择 SSH 私钥文件", Filters: []runtime2.FileFilter{{DisplayName: "SSH 私钥", Pattern: "id_*;*.pem;*.key"}, {DisplayName: "所有文件", Pattern: "*"}}})
+	path, err := filedialog.OpenFile(ctx, filedialog.OpenOptions{
+		Title: "选择 SSH 私钥文件",
+		Filters: []filedialog.FileFilter{
+			{DisplayName: "SSH 私钥 (id_*;*.pem;*.key)", Pattern: "id_*;*.pem;*.key"},
+			{DisplayName: "所有文件 (*.*)", Pattern: "*.*"},
+		},
+	})
 	if err != nil || path == "" {
 		return PrivateKeyImport{}, err
 	}

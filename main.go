@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"santianshell/internal/diaglog"
+	"santianshell/internal/filedialog"
 	"santianshell/internal/nodemode"
 	"santianshell/internal/singleton"
 
@@ -63,6 +64,9 @@ func acquireAppSingleInstance(args []string, waitTimeout time.Duration) (singlet
 }
 
 func main() {
+	if filedialog.RunHelperIfRequested(os.Args[1:]) {
+		return
+	}
 	instance, alreadyRunning, instanceErr := acquireAppSingleInstance(os.Args[1:], 15*time.Second)
 	if instanceErr != nil {
 		slog.Error("创建单实例锁失败", "错误", instanceErr)

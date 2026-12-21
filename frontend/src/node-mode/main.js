@@ -90,6 +90,8 @@ const state = {
   middleExcelFile: null,
   middleExcelExportFile: null,
   middleExcelExportPath: "",
+  middleHasCachedExport: false,
+  middleExcelExportPath: "",
   middleRunId: 0,
   proxyRunId: 0,
   proxyRawItems: [],
@@ -897,18 +899,31 @@ async function convertMiddleAcceleration() {
     let result;
     if (state.middleExcelFile) {
       if (typeof backend().RunMiddleAccelerationExcelToFile === "function") {
-        result = await api.RunMiddleAccelerationExcelToFile({ ...req, fileName: state.middleExcelFile.name, fileBase64: state.middleExcelFile.base64 });
+        result = await api.RunMiddleAccelerationExcelToFile({
+          ...req,
+          fileName: state.middleExcelFile.name,
+          filePath: state.middleExcelFile.filePath || "",
+          fileBase64: state.middleExcelFile.base64 || "",
+        });
         state.middleExcelExportFile = result.file?.base64 ? result.file : null;
+        state.middleHasCachedExport = Boolean(result.hasCachedFile);
         state.middleExcelExportPath = result.filePath || "";
         if (state.middleExcelExportPath) showToast(`已导出：${state.middleExcelExportPath}`);
       } else {
-        result = await api.RunMiddleAccelerationExcel({ ...req, fileName: state.middleExcelFile.name, fileBase64: state.middleExcelFile.base64 });
+        result = await api.RunMiddleAccelerationExcel({
+          ...req,
+          fileName: state.middleExcelFile.name,
+          filePath: state.middleExcelFile.filePath || "",
+          fileBase64: state.middleExcelFile.base64 || "",
+        });
         state.middleExcelExportFile = result.file?.base64 ? result.file : null;
+        state.middleHasCachedExport = false;
         state.middleExcelExportPath = "";
         if (state.middleExcelExportFile) await saveExportFile(state.middleExcelExportFile);
       }
     } else {
       state.middleExcelExportFile = null;
+      state.middleHasCachedExport = false;
       state.middleExcelExportPath = "";
       result = await api.RunMiddleAcceleration(req);
     }
@@ -959,29 +974,55 @@ function decodeUploadedText(bytes) {
   }
 }
 
-async function loadMiddleInputFile(event) {
-  const file = event.target.files?.[0];
-  if (!file) return;
-  state.middleExcelFile = null;
-  const buffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  const previewText = /\.xlsx$/i.test(file.name) ? "" : decodeUploadedText(bytes);
-  if (isMiddleTablePayload(file.name, bytes, previewText)) {
-    const base64 = await readFileAsBase64(file);
-    state.middleExcelFile = { name: file.name, base64 };
-    state.middleExcelExportFile = null;
-    state.middleExcelExportPath = "";
-    el("middleInputText").value = `已上传表格：${file.name}\n点击“生成”后会自动读取“普通直连节点 / 节点链接”列，生成“中转加速节点”与“中转加速二维码”并导出文件。`;
-    event.target.value = "";
-    showToast(`已读取表格：${file.name}`);
-    return;
+async function pickMiddleInputFile() {
+  const btn = el("uploadMiddleFileBtn");
+  if (btn?.disabled) return;
+  const oldText = btn?.textContent || "上传文件";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "选择中...";
   }
-  const text = previewText || (await file.text());
-  state.middleExcelExportFile = null;
-  state.middleExcelExportPath = "";
-  el("middleInputText").value = text;
-  event.target.value = "";
-  showToast(`已读取：${file.name}`);
+  try {
+    if (typeof backend().PickMiddleInputFile !== "function") {
+      showToast("当前环境不支持原生文件选择，请直接将内容粘贴到输入框");
+      return;
+    }
+    const preview = await api.PickMiddleInputFile();
+    if (!preview || preview.cancelled) return;
+    state.middleExcelExportFile = null;
+    state.middleHasCachedExport = false;
+    state.middleExcelExportPath = "";
+    if (preview.isTable) {
+      state.middleExcelFile = {
+        name: preview.fileName || "表格文件",
+        filePath: preview.filePath || "",
+        base64: "",
+      };
+      if (el("middleInputText")) {
+        el("middleInputText").value =
+          preview.previewText ||
+          `已上传表格：${preview.fileName}\n点击“生成”后会自动读取“普通直连节点 / 节点链接”列，生成“中转加速节点”与“中转加速二维码”并导出文件。`;
+      }
+      showToast(
+        preview.linkCount > 0
+          ? `已读取表格：${preview.fileName}（${preview.linkCount} 条节点）`
+          : `已读取表格：${preview.fileName}`,
+      );
+      return;
+    }
+    state.middleExcelFile = null;
+    if (el("middleInputText")) {
+      el("middleInputText").value = preview.textContent || "";
+    }
+    showToast(`已读取：${preview.fileName}`);
+  } catch (error) {
+    showToast(frontendErrorMessage(error, "读取文件失败"));
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = oldText;
+    }
+  }
 }
 
 function clearMiddleAcceleration() {
@@ -992,6 +1033,7 @@ function clearMiddleAcceleration() {
   });
   state.middleExcelFile = null;
   state.middleExcelExportFile = null;
+  state.middleHasCachedExport = false;
   state.middleExcelExportPath = "";
   const button = el("convertMiddleBtn");
   if (button) {
@@ -1002,6 +1044,20 @@ function clearMiddleAcceleration() {
 }
 
 async function exportMiddleAcceleration() {
+  if (state.middleHasCachedExport && typeof backend().SaveLastMiddleExport === "function") {
+    try {
+      const path = await api.SaveLastMiddleExport();
+      if (path) {
+        state.middleExcelExportPath = path;
+        showToast(`已导出：${path}`);
+      }
+      return;
+    } catch (error) {
+      const message = error?.message || String(error || "导出失败");
+      showToast(message.includes("取消") ? "已取消导出" : `导出失败：${message}`);
+      return;
+    }
+  }
   if (state.middleExcelExportFile?.base64) {
     const path = await saveExportFile(state.middleExcelExportFile);
     if (path) state.middleExcelExportPath = path;
@@ -5924,10 +5980,11 @@ on("convertMiddleBtn", "click", convertMiddleAcceleration);
 on("clearMiddleBtn", "click", clearMiddleAcceleration);
 on("copyMiddleBtn", "click", () => copyText(el("middleOutputText")?.value || "", "中转结果已复制"));
 on("exportMiddleBtn", "click", exportMiddleAcceleration);
-on("middleInputFile", "change", loadMiddleInputFile);
+on("uploadMiddleFileBtn", "click", pickMiddleInputFile);
 on("middleInputText", "input", () => {
   state.middleExcelFile = null;
   state.middleExcelExportFile = null;
+  state.middleHasCachedExport = false;
   state.middleExcelExportPath = "";
 });
 on("saveMiddleSettingsBtn", "click", saveMiddleSettings);

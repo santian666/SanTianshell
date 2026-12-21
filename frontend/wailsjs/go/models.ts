@@ -414,7 +414,8 @@ export namespace core {
 	    entryId: string;
 	    middleDomain: string;
 	    fileName: string;
-	    fileBase64: string;
+	    filePath?: string;
+	    fileBase64?: string;
 	    maxRetry: number;
 	    concurrency: number;
 	    reuseExisting: boolean;
@@ -431,6 +432,7 @@ export namespace core {
 	        this.entryId = source["entryId"];
 	        this.middleDomain = source["middleDomain"];
 	        this.fileName = source["fileName"];
+	        this.filePath = source["filePath"];
 	        this.fileBase64 = source["fileBase64"];
 	        this.maxRetry = source["maxRetry"];
 	        this.concurrency = source["concurrency"];
@@ -482,6 +484,8 @@ export namespace core {
 	    output: string;
 	    filePath: string;
 	    fileName: string;
+	    hasCachedFile: boolean;
+	    file?: ExportFile;
 	
 	    static createFrom(source: any = {}) {
 	        return new MiddleAccelerationExcelSavedResult(source);
@@ -495,7 +499,27 @@ export namespace core {
 	        this.output = source["output"];
 	        this.filePath = source["filePath"];
 	        this.fileName = source["fileName"];
+	        this.hasCachedFile = source["hasCachedFile"];
+	        this.file = this.convertValues(source["file"], ExportFile);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class MiddleAccelerationItem {
 	    name: string;
@@ -601,6 +625,30 @@ export namespace core {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.username = source["username"];
 	        this.password = source["password"];
+	    }
+	}
+	export class MiddleInputFilePreview {
+	    cancelled: boolean;
+	    isTable: boolean;
+	    fileName: string;
+	    filePath: string;
+	    linkCount: number;
+	    previewText: string;
+	    textContent: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new MiddleInputFilePreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.cancelled = source["cancelled"];
+	        this.isTable = source["isTable"];
+	        this.fileName = source["fileName"];
+	        this.filePath = source["filePath"];
+	        this.linkCount = source["linkCount"];
+	        this.previewText = source["previewText"];
+	        this.textContent = source["textContent"];
 	    }
 	}
 	export class MiddleSettings {
@@ -824,6 +872,8 @@ export namespace core {
 	    outbound: string;
 	    outboundIp: string;
 	    outboundPort: number;
+	    outboundUsername?: string;
+	    outboundPassword?: string;
 	    serverName: string;
 	    uuid: string;
 	    username: string;
@@ -852,6 +902,8 @@ export namespace core {
 	        this.outbound = source["outbound"];
 	        this.outboundIp = source["outboundIp"];
 	        this.outboundPort = source["outboundPort"];
+	        this.outboundUsername = source["outboundUsername"];
+	        this.outboundPassword = source["outboundPassword"];
 	        this.serverName = source["serverName"];
 	        this.uuid = source["uuid"];
 	        this.username = source["username"];

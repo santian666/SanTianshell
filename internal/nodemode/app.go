@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"santianshell/internal/filedialog"
 	"santianshell/internal/nodemode/core"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -26,6 +27,8 @@ type App struct {
 	accessGuard          func() error
 	proxyCancelMu        sync.Mutex
 	proxyCancel          context.CancelFunc
+	lastMiddleExportMu   sync.Mutex
+	lastMiddleExport     core.ExportBytes
 }
 
 func New(connector, interactiveConnector func(string, string, int) (*ssh.Client, func(), error), passwordResolver ...func(string, string) string) *App {
@@ -322,6 +325,46 @@ func (a *App) RunMiddleAccelerationExcel(req core.MiddleAccelerationExcelRequest
 	})
 }
 
+func (a *App) PickMiddleInputFile() (core.MiddleInputFilePreview, error) {
+	if err := a.requireAccess(); err != nil {
+		return core.MiddleInputFilePreview{}, err
+	}
+	path, err := filedialog.OpenFile(a.ctx, filedialog.OpenOptions{
+		Title:            "选择中转节点文件或表格",
+		DefaultDirectory: downloadDirectory(),
+		Filters: []filedialog.FileFilter{
+			{DisplayName: "支持的文件 (*.xlsx;*.xls;*.html;*.htm;*.txt;*.csv;*.log;*.list)", Pattern: "*.xlsx;*.xls;*.html;*.htm;*.txt;*.csv;*.log;*.list"},
+			{DisplayName: "表格文件 (*.xlsx;*.xls;*.html;*.htm)", Pattern: "*.xlsx;*.xls;*.html;*.htm"},
+			{DisplayName: "文本节点列表 (*.txt;*.csv;*.log;*.list)", Pattern: "*.txt;*.csv;*.log;*.list"},
+			{DisplayName: "所有文件 (*.*)", Pattern: "*.*"},
+		},
+	})
+	if err != nil {
+		return core.MiddleInputFilePreview{}, err
+	}
+	if strings.TrimSpace(path) == "" {
+		return core.MiddleInputFilePreview{Cancelled: true}, nil
+	}
+	return core.InspectMiddleInputFile(path)
+}
+
+func (a *App) SaveLastMiddleExport() (string, error) {
+	if err := a.requireAccess(); err != nil {
+		return "", err
+	}
+	a.lastMiddleExportMu.Lock()
+	cached := core.ExportBytes{
+		FileName: a.lastMiddleExport.FileName,
+		MimeType: a.lastMiddleExport.MimeType,
+		Data:     append([]byte(nil), a.lastMiddleExport.Data...),
+	}
+	a.lastMiddleExportMu.Unlock()
+	if len(cached.Data) == 0 {
+		return "", errors.New("没有可导出的中转表格，请先点击生成")
+	}
+	return a.saveExportBytes(cached.FileName, cached.Data)
+}
+
 func (a *App) RunMiddleAccelerationExcelToFile(req core.MiddleAccelerationExcelRequest) (core.MiddleAccelerationExcelSavedResult, error) {
 	if err := a.requireAccess(); err != nil {
 		return core.MiddleAccelerationExcelSavedResult{}, err
@@ -331,19 +374,23 @@ func (a *App) RunMiddleAccelerationExcelToFile(req core.MiddleAccelerationExcelR
 			runtime.EventsEmit(a.ctx, "middle:log", line)
 		}
 	})
-	saved := core.MiddleAccelerationExcelSavedResult{
-		Success:  result.Success,
-		Message:  result.Message,
-		Logs:     result.Logs,
-		Output:   result.Output,
-		FileName: result.File.FileName,
-	}
-	if len(result.File.Data) > 0 {
-		saved.File = core.ExportFile{
+	hasFile := len(result.File.Data) > 0
+	if hasFile {
+		a.lastMiddleExportMu.Lock()
+		a.lastMiddleExport = core.ExportBytes{
 			FileName: result.File.FileName,
 			MimeType: result.File.MimeType,
-			Base64:   base64.StdEncoding.EncodeToString(result.File.Data),
+			Data:     append([]byte(nil), result.File.Data...),
 		}
+		a.lastMiddleExportMu.Unlock()
+	}
+	saved := core.MiddleAccelerationExcelSavedResult{
+		Success:       result.Success,
+		Message:       result.Message,
+		Logs:          result.Logs,
+		Output:        result.Output,
+		FileName:      result.File.FileName,
+		HasCachedFile: hasFile,
 	}
 	if err != nil {
 		return saved, err
@@ -351,7 +398,7 @@ func (a *App) RunMiddleAccelerationExcelToFile(req core.MiddleAccelerationExcelR
 	path, err := a.saveExportBytes(result.File.FileName, result.File.Data)
 	if err != nil {
 		if strings.Contains(err.Error(), "取消") {
-			saved.Message += "，已取消导出"
+			saved.Message += "，已取消导出（可随时点击右侧“导出”保存）"
 			return saved, nil
 		}
 		return saved, err
@@ -474,30 +521,26 @@ func (a *App) saveExportBytes(fileName string, data []byte) (string, error) {
 }
 
 func (a *App) chooseExcelSavePath(fileName string) (string, error) {
-	if a.ctx == nil {
-		return "", errors.New("应用窗口尚未初始化")
-	}
 	fileName = strings.TrimSpace(fileName)
 	if fileName == "" {
 		fileName = "export.xlsx"
 	}
 	ext := strings.ToLower(filepath.Ext(fileName))
 	title := "导出 Excel"
-	filters := []runtime.FileFilter{{DisplayName: "Excel 文件 (*.xlsx)", Pattern: "*.xlsx"}}
+	filters := []filedialog.FileFilter{{DisplayName: "Excel 文件 (*.xlsx)", Pattern: "*.xlsx"}}
 	switch ext {
 	case ".xls":
 		title = "导出表格"
-		filters = []runtime.FileFilter{{DisplayName: "Excel 表格 (*.xls)", Pattern: "*.xls"}}
+		filters = []filedialog.FileFilter{{DisplayName: "Excel 表格 (*.xls)", Pattern: "*.xls"}}
 	case ".html", ".htm":
 		title = "导出网页表格"
-		filters = []runtime.FileFilter{{DisplayName: "网页表格 (*.html;*.htm)", Pattern: "*.html;*.htm"}}
+		filters = []filedialog.FileFilter{{DisplayName: "网页表格 (*.html;*.htm)", Pattern: "*.html;*.htm"}}
 	}
-	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-		Title:                title,
-		DefaultDirectory:     downloadDirectory(),
-		DefaultFilename:      fileName,
-		Filters:              filters,
-		CanCreateDirectories: true,
+	path, err := filedialog.SaveFile(a.ctx, filedialog.SaveOptions{
+		Title:            title,
+		DefaultDirectory: downloadDirectory(),
+		DefaultFilename:  fileName,
+		Filters:          filters,
 	})
 	if err != nil {
 		return "", err
@@ -509,19 +552,15 @@ func (a *App) chooseExcelSavePath(fileName string) (string, error) {
 }
 
 func (a *App) chooseJSONSavePath(fileName string) (string, error) {
-	if a.ctx == nil {
-		return "", errors.New("应用窗口尚未初始化")
-	}
 	fileName = strings.TrimSpace(fileName)
 	if fileName == "" {
 		fileName = "all.json"
 	}
-	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-		Title:                "保存 all.json",
-		DefaultDirectory:     downloadDirectory(),
-		DefaultFilename:      fileName,
-		Filters:              []runtime.FileFilter{{DisplayName: "JSON 文件 (*.json)", Pattern: "*.json"}},
-		CanCreateDirectories: true,
+	path, err := filedialog.SaveFile(a.ctx, filedialog.SaveOptions{
+		Title:            "保存 all.json",
+		DefaultDirectory: downloadDirectory(),
+		DefaultFilename:  fileName,
+		Filters:          []filedialog.FileFilter{{DisplayName: "JSON 文件 (*.json)", Pattern: "*.json"}},
 	})
 	if err != nil {
 		return "", err
@@ -730,13 +769,15 @@ func (a *App) SaveTextFile(fileName, content string) (string, error) {
 	if strings.TrimSpace(content) == "" {
 		return "", errors.New("没有可保存的内容")
 	}
-	if a.ctx == nil {
-		return "", errors.New("应用窗口尚未初始化")
-	}
 	if strings.TrimSpace(fileName) == "" {
 		fileName = "export.txt"
 	}
-	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{Title: "导出 TXT", DefaultDirectory: downloadDirectory(), DefaultFilename: fileName, Filters: []runtime.FileFilter{{DisplayName: "文本文件 (*.txt)", Pattern: "*.txt"}}, CanCreateDirectories: true})
+	path, err := filedialog.SaveFile(a.ctx, filedialog.SaveOptions{
+		Title:            "导出 TXT",
+		DefaultDirectory: downloadDirectory(),
+		DefaultFilename:  fileName,
+		Filters:          []filedialog.FileFilter{{DisplayName: "文本文件 (*.txt)", Pattern: "*.txt"}},
+	})
 	if err != nil {
 		return "", err
 	}

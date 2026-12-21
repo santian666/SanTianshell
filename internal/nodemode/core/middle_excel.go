@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -27,10 +28,21 @@ type MiddleAccelerationExcelRequest struct {
 	EntryID       string `json:"entryId"`
 	MiddleDomain  string `json:"middleDomain"`
 	FileName      string `json:"fileName"`
-	FileBase64    string `json:"fileBase64"`
+	FilePath      string `json:"filePath,omitempty"`
+	FileBase64    string `json:"fileBase64,omitempty"`
 	MaxRetry      int    `json:"maxRetry"`
 	Concurrency   int    `json:"concurrency"`
 	ReuseExisting bool   `json:"reuseExisting"`
+}
+
+type MiddleInputFilePreview struct {
+	Cancelled   bool   `json:"cancelled"`
+	IsTable     bool   `json:"isTable"`
+	FileName    string `json:"fileName"`
+	FilePath    string `json:"filePath"`
+	LinkCount   int    `json:"linkCount"`
+	PreviewText string `json:"previewText"`
+	TextContent string `json:"textContent"`
 }
 
 type MiddleAccelerationExcelResult struct {
@@ -50,13 +62,155 @@ type MiddleAccelerationExcelBytesResult struct {
 }
 
 type MiddleAccelerationExcelSavedResult struct {
-	Success  bool       `json:"success"`
-	Message  string     `json:"message"`
-	Logs     []string   `json:"logs"`
-	Output   string     `json:"output"`
-	FilePath string     `json:"filePath"`
-	FileName string     `json:"fileName"`
-	File     ExportFile `json:"file"`
+	Success       bool       `json:"success"`
+	Message       string     `json:"message"`
+	Logs          []string   `json:"logs"`
+	Output        string     `json:"output"`
+	FilePath      string     `json:"filePath"`
+	FileName      string     `json:"fileName"`
+	HasCachedFile bool       `json:"hasCachedFile"`
+	File          ExportFile `json:"file,omitempty"`
+}
+
+func InspectMiddleInputFile(filePath string) (MiddleInputFilePreview, error) {
+	cleanPath := strings.TrimSpace(filePath)
+	if cleanPath == "" {
+		return MiddleInputFilePreview{Cancelled: true}, nil
+	}
+	info, err := os.Stat(cleanPath)
+	if err != nil {
+		return MiddleInputFilePreview{}, fmt.Errorf("无法读取所选文件：%w", err)
+	}
+	if info.IsDir() {
+		return MiddleInputFilePreview{}, errors.New("所选路径是文件夹，请选择具体文件")
+	}
+	if info.Size() > 32<<20 {
+		return MiddleInputFilePreview{}, errors.New("文件超过 32MB 大小限制")
+	}
+	data, err := os.ReadFile(cleanPath)
+	if err != nil {
+		return MiddleInputFilePreview{}, fmt.Errorf("读取文件失败：%w", err)
+	}
+	fileName := filepath.Base(cleanPath)
+
+	if bytes.HasPrefix(data, []byte("PK\x03\x04")) || strings.EqualFold(filepath.Ext(fileName), ".xlsx") {
+		rows, err := readXLSXRows(data)
+		if err != nil {
+			return MiddleInputFilePreview{}, err
+		}
+		if len(rows) < 2 {
+			return MiddleInputFilePreview{}, errors.New("Excel 没有可处理的数据行")
+		}
+		linkCol, err := findNodeLinkColumn(rows, nil)
+		if err != nil {
+			return MiddleInputFilePreview{}, err
+		}
+		linkCount := 0
+		for i := 1; i < len(rows); i++ {
+			link := strings.TrimSpace(cellAt(rows[i], linkCol))
+			if link == "" {
+				continue
+			}
+			if _, parseErr := parseMiddleNodeLink(link); parseErr == nil {
+				linkCount++
+			}
+		}
+		if linkCount == 0 {
+			return MiddleInputFilePreview{}, errors.New("Excel 的节点链接列未找到有效协议链接")
+		}
+		colTitle := strings.TrimSpace(cellAt(rows[0], linkCol))
+		if colTitle == "" {
+			colTitle = fmt.Sprintf("第 %d 列", linkCol+1)
+		}
+		return MiddleInputFilePreview{
+			IsTable:   true,
+			FileName:  fileName,
+			FilePath:  cleanPath,
+			LinkCount: linkCount,
+			PreviewText: fmt.Sprintf(
+				"已上传表格：%s（共识别到 %d 条有效节点，来源列：%s）\n点击“生成”后会自动读取直连节点，生成“中转加速节点”与“中转加速二维码”并导出文件。",
+				fileName, linkCount, colTitle,
+			),
+		}, nil
+	}
+
+	if bytes.HasPrefix(data, []byte{0xD0, 0xCF, 0x11, 0xE0}) {
+		return MiddleInputFilePreview{}, errors.New("暂不支持旧版二进制 BIFF .xls，请在 Excel 或 WPS 中另存为 .xlsx 或网页表格 .xls/.html 后重试")
+	}
+
+	normalized := normalizeTableTextBytes(data)
+	if isHTMLTableData(normalized) {
+		doc, err := nethtml.Parse(bytes.NewReader(normalized))
+		if err != nil {
+			return MiddleInputFilePreview{}, fmt.Errorf("网页表格解析失败：%w", err)
+		}
+		tableNode := findBestHTMLTable(doc)
+		if tableNode == nil {
+			return MiddleInputFilePreview{}, errors.New("表格文件中未找到有效的 <table> 数据")
+		}
+		trNodes := collectHTMLTableRows(tableNode)
+		if len(trNodes) < 2 {
+			return MiddleInputFilePreview{}, errors.New("表格没有可处理的数据行")
+		}
+		if len(trNodes) > maxExcelRows {
+			return MiddleInputFilePreview{}, fmt.Errorf("表格行数超过 %d 行上限", maxExcelRows)
+		}
+		allRows := make([][]string, len(trNodes))
+		for i, tr := range trNodes {
+			cells := collectHTMLRowCells(tr)
+			if len(cells) > maxExcelColumns {
+				return MiddleInputFilePreview{}, fmt.Errorf("表格列数超过 %d 列上限", maxExcelColumns)
+			}
+			rowText := make([]string, len(cells))
+			for j, cell := range cells {
+				rowText[j] = strings.TrimSpace(extractHTMLNodeText(cell))
+			}
+			allRows[i] = rowText
+		}
+		headerRowIdx := 0
+		if len(allRows[0]) <= 1 && len(allRows) >= 3 && len(allRows[1]) >= 2 {
+			headerRowIdx = 1
+		}
+		tableRows := allRows[headerRowIdx:]
+		linkCol, err := findNodeLinkColumn(tableRows, nil)
+		if err != nil {
+			return MiddleInputFilePreview{}, err
+		}
+		linkCount := 0
+		for offset := 1; offset < len(tableRows); offset++ {
+			rawLink := strings.TrimSpace(cellAt(tableRows[offset], linkCol))
+			if rawLink == "" {
+				continue
+			}
+			if _, parseErr := parseMiddleNodeLink(rawLink); parseErr == nil {
+				linkCount++
+			}
+		}
+		if linkCount == 0 {
+			return MiddleInputFilePreview{}, errors.New("普通直连节点列未找到有效协议链接")
+		}
+		colTitle := strings.TrimSpace(cellAt(tableRows[0], linkCol))
+		if colTitle == "" {
+			colTitle = fmt.Sprintf("第 %d 列", linkCol+1)
+		}
+		return MiddleInputFilePreview{
+			IsTable:   true,
+			FileName:  fileName,
+			FilePath:  cleanPath,
+			LinkCount: linkCount,
+			PreviewText: fmt.Sprintf(
+				"已上传表格：%s（共识别到 %d 条有效节点，来源列：%s）\n点击“生成”后会自动读取直连节点，生成“中转加速节点”与“中转加速二维码”并导出文件。",
+				fileName, linkCount, colTitle,
+			),
+		}, nil
+	}
+
+	return MiddleInputFilePreview{
+		IsTable:     false,
+		FileName:    fileName,
+		FilePath:    cleanPath,
+		TextContent: string(normalized),
+	}, nil
 }
 
 func (s *Service) RunMiddleAccelerationExcel(req MiddleAccelerationExcelRequest, emit func(string)) (MiddleAccelerationExcelResult, error) {
@@ -85,12 +239,33 @@ func (s *Service) RunMiddleAccelerationExcelBytes(req MiddleAccelerationExcelReq
 			emit(line)
 		}
 	}
-	if strings.TrimSpace(req.FileBase64) == "" {
+	var data []byte
+	var err error
+	if strings.TrimSpace(req.FileBase64) != "" {
+		data, err = base64.StdEncoding.DecodeString(req.FileBase64)
+		if err != nil {
+			return result, errors.New("表格文件解码失败")
+		}
+	} else if cleanPath := strings.TrimSpace(req.FilePath); cleanPath != "" {
+		info, statErr := os.Stat(cleanPath)
+		if statErr != nil {
+			return result, fmt.Errorf("无法读取表格文件：%w", statErr)
+		}
+		if info.IsDir() {
+			return result, errors.New("所选路径是文件夹，请选择表格文件")
+		}
+		if info.Size() > 32<<20 {
+			return result, errors.New("表格文件超过 32MB 大小限制")
+		}
+		data, err = os.ReadFile(cleanPath)
+		if err != nil {
+			return result, fmt.Errorf("读取表格文件失败：%w", err)
+		}
+		if strings.TrimSpace(req.FileName) == "" {
+			req.FileName = filepath.Base(cleanPath)
+		}
+	} else {
 		return result, errors.New("请先上传表格文件")
-	}
-	data, err := base64.StdEncoding.DecodeString(req.FileBase64)
-	if err != nil {
-		return result, errors.New("表格文件解码失败")
 	}
 	if int64(len(data)) > 32<<20 {
 		return result, errors.New("表格文件超过 32MB 大小限制")

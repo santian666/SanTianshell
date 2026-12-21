@@ -222,6 +222,10 @@ export function ModifyNodeOutbounds(arg1, arg2, arg3, arg4) {
   return window['go']['nodemode']['App']['ModifyNodeOutbounds'](arg1, arg2, arg3, arg4);
 }
 
+export function PickMiddleInputFile() {
+  return window['go']['nodemode']['App']['PickMiddleInputFile']();
+}
+
 export function PreviewBackupDiff(arg1, arg2) {
   return window['go']['nodemode']['App']['PreviewBackupDiff'](arg1, arg2);
 }
@@ -316,6 +320,10 @@ export function SaveAutoDeleteSettings(arg1) {
 
 export function SaveExportFile(arg1) {
   return window['go']['nodemode']['App']['SaveExportFile'](arg1);
+}
+
+export function SaveLastMiddleExport() {
+  return window['go']['nodemode']['App']['SaveLastMiddleExport']();
 }
 
 export function SaveMiddleSettings(arg1) {

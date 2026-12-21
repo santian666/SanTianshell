@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"santianshell/internal/filedialog"
 	"santianshell/internal/quickconnect"
 	"santianshell/internal/rdp"
 	"santianshell/internal/remote"
@@ -875,7 +876,7 @@ func (a *App) exportHosts(ids []string) (bool, error) {
 	if info, statErr := os.Stat(defaultDirectory); statErr != nil || !info.IsDir() {
 		defaultDirectory = defaultDownloadDirectory()
 	}
-	directory, e := runtime2.OpenDirectoryDialog(ctx, runtime2.OpenDialogOptions{Title: "选择主机配置导出目录", DefaultDirectory: defaultDirectory})
+	directory, e := filedialog.OpenDirectory(ctx, filedialog.OpenOptions{Title: "选择主机配置导出目录", DefaultDirectory: defaultDirectory})
 	if e != nil || directory == "" {
 		return false, e
 	}
@@ -991,7 +992,10 @@ func (a *App) ImportHosts() (HostImportResult, error) {
 	if e != nil {
 		return HostImportResult{}, e
 	}
-	paths, e := runtime2.OpenMultipleFilesDialog(ctx, runtime2.OpenDialogOptions{Title: "导入 SanTianShell / FinalShell 主机配置", Filters: []runtime2.FileFilter{{DisplayName: "主机配置 JSON", Pattern: "*.json"}}})
+	paths, e := filedialog.OpenMultipleFiles(ctx, filedialog.OpenOptions{
+		Title:   "导入 SanTianShell / FinalShell 主机配置",
+		Filters: []filedialog.FileFilter{{DisplayName: "主机配置 JSON (*.json)", Pattern: "*.json"}},
+	})
 	if e != nil || len(paths) == 0 {
 		settings, _ := a.GetSettings()
 		return HostImportResult{Settings: settingsForClient(settings)}, e
@@ -1007,7 +1011,7 @@ func (a *App) ImportHostsFromFolder() (HostImportResult, error) {
 	if err != nil {
 		return HostImportResult{}, err
 	}
-	directory, err := runtime2.OpenDirectoryDialog(ctx, runtime2.OpenDialogOptions{Title: "选择主机配置文件夹"})
+	directory, err := filedialog.OpenDirectory(ctx, filedialog.OpenOptions{Title: "选择主机配置文件夹"})
 	if err != nil || strings.TrimSpace(directory) == "" {
 		settings, _ := a.GetSettings()
 		return HostImportResult{Settings: settingsForClient(settings)}, err

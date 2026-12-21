@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -580,6 +582,85 @@ func TestBuildMiddleExcelRowsInPlaceColumns(t *testing.T) {
 	}
 	if len(images) != 2 || images[0].Col != 4 || images[1].Col != 5 {
 		t.Fatalf("二维码图片列索引不符：%+v", images)
+	}
+}
+
+func TestInspectMiddleInputFileAndDirectFilePathRun(t *testing.T) {
+	dir := t.TempDir()
+
+	htmlPath := filepath.Join(dir, "交付表格.xls")
+	htmlContent := `<!DOCTYPE html><html><body><table>
+<thead><tr><th>国家</th><th>socks5信息</th><th>普通直连节点</th><th>中转加速节点</th><th>普通直连二维码</th><th>中转加速二维码</th></tr></thead>
+<tbody><tr><td>美国</td><td>38.181.252.207:8536:u:p</td><td>anytls://be17d419-78c7-4c33-a42c-4be4c2c27bf9@s.tkh11.com:10328?security=tls#38.181.252.207</td><td>未搭建</td><td>-</td><td>-</td></tr></tbody>
+</table></body></html>`
+	if err := os.WriteFile(htmlPath, []byte(htmlContent), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	preview, err := InspectMiddleInputFile(htmlPath)
+	if err != nil {
+		t.Fatalf("InspectMiddleInputFile(.xls) failed: %v", err)
+	}
+	if !preview.IsTable || preview.LinkCount != 1 || preview.FileName != "交付表格.xls" {
+		t.Fatalf("unexpected table preview: %+v", preview)
+	}
+
+	txtPath := filepath.Join(dir, "nodes.txt")
+	if err := os.WriteFile(txtPath, []byte("1.2.3.4:1080:user:pass\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	txtPreview, err := InspectMiddleInputFile(txtPath)
+	if err != nil {
+		t.Fatalf("InspectMiddleInputFile(.txt) failed: %v", err)
+	}
+	if txtPreview.IsTable || !strings.Contains(txtPreview.TextContent, "1.2.3.4:1080:user:pass") {
+		t.Fatalf("unexpected text preview: %+v", txtPreview)
+	}
+
+	biffPath := filepath.Join(dir, "legacy.xls")
+	if err := os.WriteFile(biffPath, []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectMiddleInputFile(biffPath); err == nil || !strings.Contains(err.Error(), "BIFF") {
+		t.Fatalf("expected BIFF .xls rejection, got err=%v", err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/login":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":"token"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/user/devicegroup":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":[{"id":145,"type":"DeviceGroupType_Inbound","name":"entry"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/user/forward":
+			c1, _ := json.Marshal(map[string]interface{}{"dest": []string{"s.tkh11.com:10328"}})
+			items := []map[string]interface{}{
+				{"id": 601, "name": "38.181.252.207", "listen_port": 41328, "status": "ForwardRuleStatus_Normal", "device_group_in": 145, "config": string(c1)},
+			}
+			resp, _ := json.Marshal(map[string]interface{}{"code": 0, "msg": "ok", "data": items})
+			_, _ = w.Write(resp)
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	svc := &Service{}
+	res, err := svc.RunMiddleAccelerationExcelBytes(MiddleAccelerationExcelRequest{
+		RelayURL:      server.URL,
+		Username:      "8ge",
+		Password:      "secret",
+		EntryID:       "145",
+		MiddleDomain:  "ss.tiktokvideo.io",
+		FilePath:      htmlPath,
+		MaxRetry:      1,
+		ReuseExisting: true,
+	}, nil)
+	if err != nil || !res.Success {
+		t.Fatalf("direct FilePath middle excel run failed: res=%+v err=%v", res, err)
+	}
+	if res.File.FileName != "中转-交付表格.xls" || !strings.Contains(string(res.File.Data), "ss.tiktokvideo.io:41328") {
+		t.Fatalf("unexpected FilePath export output: fileName=%q", res.File.FileName)
 	}
 }
 

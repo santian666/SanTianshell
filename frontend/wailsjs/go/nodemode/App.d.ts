@@ -112,6 +112,8 @@ export function MigrateBackup(arg1:string,arg2:string):Promise<core.CommandResul
 
 export function ModifyNodeOutbounds(arg1:string,arg2:Array<string>,arg3:string,arg4:string):Promise<core.OperationResult>;
 
+export function PickMiddleInputFile():Promise<core.MiddleInputFilePreview>;
+
 export function PreviewBackupDiff(arg1:string,arg2:string):Promise<core.BackupDiffPreview>;
 
 export function PreviewModifyNodeOutbounds(arg1:string,arg2:Array<string>,arg3:string,arg4:string):Promise<core.ModifyOutboundPreview>;
@@ -159,6 +161,8 @@ export function SaveAllJSONAndDeploy(arg1:string,arg2:string):Promise<core.Comma
 export function SaveAutoDeleteSettings(arg1:core.AutoDeleteSettings):Promise<core.AutoDeleteSettings>;
 
 export function SaveExportFile(arg1:core.ExportFile):Promise<string>;
+
+export function SaveLastMiddleExport():Promise<string>;
 
 export function SaveMiddleSettings(arg1:core.MiddleSettings):Promise<core.MiddleSettingsHistory>;
 

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"santianshell/internal/filedialog"
 	"santianshell/internal/remote"
 	"santianshell/internal/sshagent"
 
-	runtime2 "github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -94,7 +94,7 @@ func (a *App) UploadFile(id string, clientEpoch int, remoteDir string) (bool, er
 	if e != nil {
 		return false, e
 	}
-	local, e := runtime2.OpenFileDialog(ctx, runtime2.OpenDialogOptions{Title: "选择上传文件"})
+	local, e := filedialog.OpenFile(ctx, filedialog.OpenOptions{Title: "选择上传文件"})
 	if e != nil {
 		return false, e
 	}
@@ -132,7 +132,7 @@ func (a *App) DownloadFile(id string, clientEpoch int, remotePath, name string) 
 	if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
 		dir = defaultDownloadDirectory()
 	}
-	local, e := runtime2.SaveFileDialog(ctx, runtime2.SaveDialogOptions{Title: "保存下载文件", DefaultDirectory: dir, DefaultFilename: filepath.Base(name)})
+	local, e := filedialog.SaveFile(ctx, filedialog.SaveOptions{Title: "保存下载文件", DefaultDirectory: dir, DefaultFilename: filepath.Base(name)})
 	if e != nil {
 		return false, e
 	}
