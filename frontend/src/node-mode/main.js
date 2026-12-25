@@ -2672,12 +2672,12 @@ function renderProxyResults(results, location = null) {
 }
 
 async function deploySingbox(alias, button = null) {
-  if (!await appConfirm(`确认部署 ${alias} 吗？\n服务器将直接从 Git 仓库高速拉取 fysingbox (1.14.8-fysingbox-1.7.0) 内核并校验 SHA256（不走本机上传，完整保留原有节点配置）。`, "部署 fysingbox 内核")) return;
+  if (!await appConfirm(`确认部署 ${alias} 吗？\n服务器将直接从 Git 仓库高速拉取 fysingbox (1.14.8-fysingbox-1.9.0) 内核并校验 SHA256（不走本机上传，完整保留原有节点配置）。`, "部署 fysingbox 内核")) return;
   if (button) {
     button.disabled = true;
     button.textContent = "部署中...";
   }
-  showLogDetail("部署中", `正在准备部署 ${alias} (fysingbox 1.14.8-fysingbox-1.7.0)...`, "log.txt", false);
+  showLogDetail("部署中", `正在准备部署 ${alias} (fysingbox 1.14.8-fysingbox-1.9.0)...`, "log.txt", false);
   setDetailProgress(5, "准备建立 SSH 连接...");
   setText("detailProgressResult", "由服务器直接从 Git 仓库高速拉取（SHA256 强校验，无需本地上传）");
   EventsOff?.("deploy:progress");

@@ -7,13 +7,13 @@ import (
 )
 
 const (
-	FysingboxCoreVersion     = "1.14.8-fysingbox-1.7.0"
-	FysingboxReleaseAssetTag = "v0.1.57"
+	FysingboxCoreVersion     = "1.14.8-fysingbox-1.9.0"
+	FysingboxReleaseAssetTag = "v0.1.73"
 	FysingboxReleaseBaseURL  = "https://github.com/santian666/SanTianshell/releases/download/" + FysingboxReleaseAssetTag
 	FysingboxGitRawBaseURL   = "https://raw.githubusercontent.com/santian666/SanTianshell/main/kernel/fysingbox"
 	FysingboxMirrorPrefix    = "https://ghfast.top/"
-	FysingboxLinuxAMD64SHA   = "99a36a84a34b9e2d663f88e5825e5466f0de01cc620326cb36da130b7b5a03fb"
-	FysingboxLinuxARM64SHA   = "3fa5365fa01250ca703d46df4b026fc1c847a84c7962f04aa3a7780a797a747e"
+	FysingboxLinuxAMD64SHA   = "a24d36ec0cc3ad9dad542b951fb08c6597e364608b513e6453a82364aa947970"
+	FysingboxLinuxARM64SHA   = "c8cf77a0a1295f143729d540f4c033cc057acf31f086f58e7473b78942b836a4"
 )
 
 type DeployProgressEvent struct {
@@ -53,13 +53,13 @@ func normalizeFysingboxArch(unameArch string) (fysingboxArchSpec, error) {
 }
 
 func fysingboxGitDownloadURLs(spec fysingboxArchSpec) []string {
-	releaseURL := FysingboxReleaseBaseURL + "/" + spec.GzFileName
 	rawURL := FysingboxGitRawBaseURL + "/" + spec.GzFileName
+	releaseURL := FysingboxReleaseBaseURL + "/" + spec.GzFileName
 	return []string{
-		releaseURL,
 		rawURL,
-		FysingboxMirrorPrefix + releaseURL,
 		FysingboxMirrorPrefix + rawURL,
+		releaseURL,
+		FysingboxMirrorPrefix + releaseURL,
 	}
 }
 
@@ -130,9 +130,9 @@ try_pull() {
   u="$1"
   rm -f "$gz_tmp" "$dst" 2>/dev/null || true
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 5 --max-time 30 "$u" -o "$gz_tmp" 2>/dev/null || return 1
+    curl -fsSL --connect-timeout 6 --max-time 90 "$u" -o "$gz_tmp" 2>/dev/null || return 1
   elif command -v wget >/dev/null 2>&1; then
-    wget -q --timeout=25 -O "$gz_tmp" "$u" 2>/dev/null || return 1
+    wget -q --timeout=60 -O "$gz_tmp" "$u" 2>/dev/null || return 1
   else
     return 1
   fi
@@ -449,7 +449,7 @@ func (s *Service) DeploySingboxWithProgress(alias string, onProgress func(Deploy
 		}
 		emit(35, "正在由服务器直接从 Git 仓库高速拉取 fysingbox 内核...", fmt.Sprintf("架构 linux-%s：正在由远程服务器直接从 Git 仓库拉取 %s 并校验 SHA256...", spec.Arch, spec.GzFileName))
 		pullCmd := s.wrapRootCommand(vps, remoteFysingboxGitPullCommand(probe.TmpPath, spec))
-		pullRes := executeSSH(client, pullCmd, 120)
+		pullRes := executeSSH(client, pullCmd, 180)
 		if !pullRes.Success || !strings.Contains(pullRes.Stdout, "PREFETCH_OK=1") {
 			cleanupRemoteTmp()
 			pullRes.Success = false

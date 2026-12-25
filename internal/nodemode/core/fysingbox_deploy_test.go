@@ -27,10 +27,22 @@ func TestGitRepoFysingboxKernelAssetsDecompressAndMatchSHA256(t *testing.T) {
 	}
 	kernelDir := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", "..", "..", "kernel", "fysingbox"))
 
+	if FysingboxCoreVersion != "1.14.8-fysingbox-1.9.0" {
+		t.Fatalf("unexpected FysingboxCoreVersion: %s", FysingboxCoreVersion)
+	}
+	sumsBytes, err := os.ReadFile(filepath.Join(kernelDir, "SHA256SUMS.txt"))
+	if err != nil {
+		t.Fatalf("expected SHA256SUMS.txt in %s: %v", kernelDir, err)
+	}
+	sumsText := string(sumsBytes)
+
 	for _, rawArch := range []string{"x86_64", "aarch64"} {
 		spec, err := normalizeFysingboxArch(rawArch)
 		if err != nil {
 			t.Fatalf("normalizeFysingboxArch(%q) failed: %v", rawArch, err)
+		}
+		if !strings.Contains(sumsText, spec.SHA256+"  "+spec.BinName) {
+			t.Fatalf("SHA256SUMS.txt does not contain %s  %s", spec.SHA256, spec.BinName)
 		}
 		urls := fysingboxGitDownloadURLs(spec)
 		if len(urls) < 4 {
@@ -169,7 +181,7 @@ func TestDeploySingboxPullsDirectlyFromGitWithoutLocalUpload(t *testing.T) {
 								_, _ = io.WriteString(channel, "ARCH=x86_64\nCURRENT_SHA=000000\nTMP_PATH=/tmp/santianshell-fysingbox.mock1\n")
 							case strings.Contains(cmdText, "try_pull"):
 								gitPullExecuted.Store(true)
-								_, _ = io.WriteString(channel, "PULL_SOURCE=https://github.com/santian666/SanTianshell/releases/download/v0.1.57/fysingbox-linux-amd64.gz\nPREFETCH_OK=1\n")
+								_, _ = io.WriteString(channel, "PULL_SOURCE=https://raw.githubusercontent.com/santian666/SanTianshell/main/kernel/fysingbox/fysingbox-linux-amd64.gz\nPREFETCH_OK=1\n")
 							case strings.Contains(cmdText, "sing-box.fysingbox.staging"):
 								deployExecuted.Store(true)
 								_, _ = io.WriteString(channel, "sing-box version "+FysingboxCoreVersion+"\n")
