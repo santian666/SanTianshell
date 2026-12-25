@@ -235,3 +235,129 @@ func TestDeploySingboxPullsDirectlyFromGitWithoutLocalUpload(t *testing.T) {
 		t.Fatalf("expected progress events, got %d", progressCount.Load())
 	}
 }
+
+func TestDeploySingboxFallsBackToLocalCacheSSHRelayWhenRemoteGitBlocked(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverCfg := &ssh.ServerConfig{
+		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+			return nil, nil
+		},
+	}
+	serverCfg.AddHostKey(hostSigner)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var relayReceivedBytes atomic.Int64
+	var deployExecuted atomic.Bool
+
+	go func() {
+		for {
+			rawConn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			go func(nc net.Conn) {
+				defer nc.Close()
+				sConn, chans, reqs, hsErr := ssh.NewServerConn(nc, serverCfg)
+				if hsErr != nil {
+					return
+				}
+				defer sConn.Close()
+				go ssh.DiscardRequests(reqs)
+				for newCh := range chans {
+					if newCh.ChannelType() != "session" {
+						_ = newCh.Reject(ssh.UnknownChannelType, "unsupported")
+						continue
+					}
+					ch, chReqs, chErr := newCh.Accept()
+					if chErr != nil {
+						continue
+					}
+					go func(channel ssh.Channel, in <-chan *ssh.Request) {
+						defer channel.Close()
+						for req := range in {
+							if req.Type != "exec" || len(req.Payload) < 4 {
+								if req.WantReply {
+									_ = req.Reply(false, nil)
+								}
+								continue
+							}
+							cmdText := string(req.Payload[4:])
+							if req.WantReply {
+								_ = req.Reply(true, nil)
+							}
+							switch {
+							case strings.Contains(cmdText, "TMP_PATH="):
+								_, _ = io.WriteString(channel, "ARCH=x86_64\nCURRENT_SHA=000000\nTMP_PATH=/var/tmp/santianshell-fysingbox.mock2\n")
+								_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+							case strings.Contains(cmdText, "try_pull"):
+								_, _ = io.WriteString(channel.Stderr(), "远端无法从 GitHub / Git 镜像源拉取 fysingbox 内核包\n")
+								_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 1})
+							case strings.Contains(cmdText, "RELAY_OK=1"):
+								gzStream, _ := io.ReadAll(channel)
+								relayReceivedBytes.Store(int64(len(gzStream)))
+								if verifyErr := verifyGzippedFysingboxSHA256(gzStream, FysingboxLinuxAMD64SHA); verifyErr != nil {
+									_, _ = io.WriteString(channel.Stderr(), verifyErr.Error()+"\n")
+									_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 1})
+								} else {
+									_, _ = io.WriteString(channel, "RELAY_OK=1\n")
+									_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+								}
+							case strings.Contains(cmdText, "sing-box.fysingbox.staging"):
+								deployExecuted.Store(true)
+								_, _ = io.WriteString(channel, "sing-box version "+FysingboxCoreVersion+"\n")
+								_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+							}
+							return
+						}
+					}(ch, chReqs)
+				}
+			}(rawConn)
+		}
+	}()
+
+	host, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+
+	connector := func(v VPS, _ int) (*ssh.Client, func(), error) {
+		c, dialErr := ssh.Dial("tcp", ln.Addr().String(), &ssh.ClientConfig{
+			User:            v.Username,
+			Auth:            []ssh.AuthMethod{ssh.Password(v.Password)},
+			HostKeyCallback: ssh.FixedHostKey(hostSigner.PublicKey()),
+		})
+		if dialErr != nil {
+			return nil, nil, dialErr
+		}
+		return c, func() { _ = c.Close() }, nil
+	}
+
+	svc := NewServiceWithConnectors(t.TempDir(), connector, connector)
+	if err := svc.SaveVPS(VPS{
+		Alias:    "dedione-2",
+		Address:  host,
+		Port:     port,
+		Username: "root",
+		Password: "secret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	res := svc.DeploySingboxWithProgress("dedione-2", nil)
+	if !res.Success {
+		t.Fatalf("expected SSH stream relay fallback to succeed when remote Git pull is blocked, got: %+v", res)
+	}
+	if relayReceivedBytes.Load() < 1024*1024 || !deployExecuted.Load() {
+		t.Fatalf("expected gzipped kernel streamed over SSH (%d bytes) and deploy executed (%v)", relayReceivedBytes.Load(), deployExecuted.Load())
+	}
+}

@@ -1,19 +1,29 @@
 package core
 
 import (
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
 const (
-	FysingboxCoreVersion     = "1.14.8-fysingbox-1.9.0"
-	FysingboxReleaseAssetTag = "v0.1.73"
-	FysingboxReleaseBaseURL  = "https://github.com/santian666/SanTianshell/releases/download/" + FysingboxReleaseAssetTag
-	FysingboxGitRawBaseURL   = "https://raw.githubusercontent.com/santian666/SanTianshell/main/kernel/fysingbox"
-	FysingboxMirrorPrefix    = "https://ghfast.top/"
-	FysingboxLinuxAMD64SHA   = "a24d36ec0cc3ad9dad542b951fb08c6597e364608b513e6453a82364aa947970"
-	FysingboxLinuxARM64SHA   = "c8cf77a0a1295f143729d540f4c033cc057acf31f086f58e7473b78942b836a4"
+	FysingboxCoreVersion       = "1.14.8-fysingbox-1.9.0"
+	FysingboxReleaseAssetTag   = "v0.1.74"
+	FysingboxReleaseLatestBase = "https://github.com/santian666/SanTianshell/releases/latest/download"
+	FysingboxReleaseBaseURL    = "https://github.com/santian666/SanTianshell/releases/download/" + FysingboxReleaseAssetTag
+	FysingboxGitTagRawBaseURL  = "https://raw.githubusercontent.com/santian666/SanTianshell/" + FysingboxReleaseAssetTag + "/kernel/fysingbox"
+	FysingboxGitRawBaseURL     = "https://raw.githubusercontent.com/santian666/SanTianshell/main/kernel/fysingbox"
+	FysingboxMirrorPrefix      = "https://gh-proxy.com/"
+	FysingboxLinuxAMD64SHA     = "a24d36ec0cc3ad9dad542b951fb08c6597e364608b513e6453a82364aa947970"
+	FysingboxLinuxARM64SHA     = "c8cf77a0a1295f143729d540f4c033cc057acf31f086f58e7473b78942b836a4"
 )
 
 type DeployProgressEvent struct {
@@ -53,13 +63,18 @@ func normalizeFysingboxArch(unameArch string) (fysingboxArchSpec, error) {
 }
 
 func fysingboxGitDownloadURLs(spec fysingboxArchSpec) []string {
-	rawURL := FysingboxGitRawBaseURL + "/" + spec.GzFileName
-	releaseURL := FysingboxReleaseBaseURL + "/" + spec.GzFileName
+	latestReleaseURL := FysingboxReleaseLatestBase + "/" + spec.GzFileName
+	tagReleaseURL := FysingboxReleaseBaseURL + "/" + spec.GzFileName
+	tagRawURL := FysingboxGitTagRawBaseURL + "/" + spec.GzFileName
+	mainRawURL := FysingboxGitRawBaseURL + "/" + spec.GzFileName
 	return []string{
-		rawURL,
-		FysingboxMirrorPrefix + rawURL,
-		releaseURL,
-		FysingboxMirrorPrefix + releaseURL,
+		latestReleaseURL,
+		tagReleaseURL,
+		tagRawURL,
+		mainRawURL,
+		FysingboxMirrorPrefix + tagRawURL,
+		"https://ghproxy.net/" + tagRawURL,
+		"https://ghfast.top/" + mainRawURL,
 	}
 }
 
@@ -94,7 +109,17 @@ func remoteFysingboxProbeCommand() string {
 		`  cur_sha=$(sha256sum /etc/sing-box/bin/sing-box 2>/dev/null | awk '{print $1}' || true)`,
 		`fi`,
 		`echo "CURRENT_SHA=$cur_sha"`,
-		`tmp_bin=$(mktemp /tmp/santianshell-fysingbox.XXXXXX)`,
+		`stage_dir="/tmp"`,
+		`if [ -d /var/tmp ] && [ -w /var/tmp ]; then`,
+		`  vt_avail=$(df -Pk /var/tmp 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)`,
+		`  tm_avail=$(df -Pk /tmp 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)`,
+		`  case "$vt_avail" in ''|*[!0-9]*) vt_avail=0 ;; esac`,
+		`  case "$tm_avail" in ''|*[!0-9]*) tm_avail=0 ;; esac`,
+		`  if [ "$vt_avail" -ge "$tm_avail" ] || [ "$tm_avail" -lt 153600 ]; then`,
+		`    stage_dir="/var/tmp"`,
+		`  fi`,
+		`fi`,
+		`tmp_bin=$(mktemp "${stage_dir}/santianshell-fysingbox.XXXXXX")`,
 		`chmod 600 "$tmp_bin" 2>/dev/null || true`,
 		`echo "TMP_PATH=$tmp_bin"`,
 	}, "\n")
@@ -110,8 +135,16 @@ func remoteFysingboxGitPullCommand(remoteTmpPath string, spec fysingboxArchSpec)
 set -e
 dst=%s
 want_sha=%s
-gz_tmp="${dst}.dl.gz"
-trap 'rm -f "$gz_tmp" 2>/dev/null || true' EXIT
+diag_log=""
+
+if [ -f /etc/resolv.conf ]; then
+  if grep -q '10\.20\.30\.40' /etc/resolv.conf 2>/dev/null || ! grep -Eq '^[[:space:]]*nameserver[[:space:]]+' /etc/resolv.conf 2>/dev/null; then
+    cp -f /etc/resolv.conf /etc/resolv.conf.santianshell.bak 2>/dev/null || true
+    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf 2>/dev/null || true
+  elif command -v getent >/dev/null 2>&1 && ! getent hosts github.com >/dev/null 2>&1 && ! getent hosts raw.githubusercontent.com >/dev/null 2>&1; then
+    printf '\nnameserver 1.1.1.1\nnameserver 8.8.8.8\n' >> /etc/resolv.conf 2>/dev/null || true
+  fi
+fi
 
 if ! command -v gzip >/dev/null 2>&1 || (! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1); then
   if command -v apt-get >/dev/null 2>&1; then
@@ -126,24 +159,57 @@ if ! command -v gzip >/dev/null 2>&1 || (! command -v curl >/dev/null 2>&1 && ! 
   fi
 fi
 
-try_pull() {
+stream_verify() {
   u="$1"
-  rm -f "$gz_tmp" "$dst" 2>/dev/null || true
+  mode="$2"
+  rm -f "$dst" 2>/dev/null || true
+  err_file="${dst}.err"
+  rm -f "$err_file" 2>/dev/null || true
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 6 --max-time 90 "$u" -o "$gz_tmp" 2>/dev/null || return 1
+    if [ "$mode" = "ipv4" ]; then
+      (curl -4 -fsSL --connect-timeout 6 --max-time 90 -H 'Cache-Control: no-cache' "$u" 2>"$err_file" || true) | gzip -dc > "$dst" 2>>"$err_file" || true
+    else
+      (curl -fsSL --connect-timeout 6 --max-time 90 -H 'Cache-Control: no-cache' "$u" 2>"$err_file" || true) | gzip -dc > "$dst" 2>>"$err_file" || true
+    fi
   elif command -v wget >/dev/null 2>&1; then
-    wget -q --timeout=60 -O "$gz_tmp" "$u" 2>/dev/null || return 1
+    if [ "$mode" = "ipv4" ]; then
+      (wget -4 --no-cache -q --timeout=60 -O- "$u" 2>"$err_file" || true) | gzip -dc > "$dst" 2>>"$err_file" || true
+    else
+      (wget --no-cache -q --timeout=60 -O- "$u" 2>"$err_file" || true) | gzip -dc > "$dst" 2>>"$err_file" || true
+    fi
   else
+    rm -f "$err_file" 2>/dev/null || true
+    diag_log="${diag_log}[missing curl/wget] "
     return 1
   fi
-  [ -s "$gz_tmp" ] || return 1
-  gzip -dc "$gz_tmp" > "$dst" 2>/dev/null || return 1
+  err_msg=$(tr '\n' ' ' < "$err_file" 2>/dev/null | cut -c1-160 || true)
+  rm -f "$err_file" 2>/dev/null || true
+  if [ ! -s "$dst" ]; then
+    diag_log="${diag_log}[${mode} ${u}: empty/${err_msg:-download_failed}] "
+    return 1
+  fi
   if command -v sha256sum >/dev/null 2>&1; then
     got=$(sha256sum "$dst" 2>/dev/null | awk '{print $1}' || true)
-    [ "$got" = "$want_sha" ] || return 1
+    if [ "$got" != "$want_sha" ]; then
+      sz=$(wc -c < "$dst" 2>/dev/null || echo 0)
+      diag_log="${diag_log}[${mode} ${u}: sha_mismatch got=${got:-none} size=${sz}] "
+      rm -f "$dst" 2>/dev/null || true
+      return 1
+    fi
   fi
   chmod 0755 "$dst"
   return 0
+}
+
+try_pull() {
+  u="$1"
+  if stream_verify "$u" "auto"; then
+    return 0
+  fi
+  if stream_verify "$u" "ipv4"; then
+    return 0
+  fi
+  return 1
 }
 
 pulled=0
@@ -159,10 +225,122 @@ if [ "$pulled" -eq 1 ]; then
   echo "PREFETCH_OK=1"
 else
   rm -f "$dst" 2>/dev/null || true
-  echo "远端无法从 GitHub / Git 镜像源拉取 fysingbox 内核包或 SHA256 校验未通过" >&2
+  free_mb=$(df -Pm "$(dirname "$dst")" 2>/dev/null | awk 'NR==2 {print $4}' || echo "?")
+  echo "远端无法从 GitHub / Git 镜像源拉取 fysingbox 内核包或 SHA256 校验未通过 (可用空间=${free_mb}MB; 诊断=${diag_log})" >&2
   exit 1
 fi
 `, shellQuote(remoteTmpPath), shellQuote(strings.ToLower(spec.SHA256)), strings.Join(quotedURLs, " "))
+}
+
+func remoteFysingboxStdinReceiveCommand(remoteTmpPath string, spec fysingboxArchSpec) string {
+	return fmt.Sprintf(`set -e
+dst=%s
+want_sha=%s
+rm -f "$dst" 2>/dev/null || true
+gzip -dc > "$dst"
+[ -s "$dst" ]
+if command -v sha256sum >/dev/null 2>&1; then
+  got=$(sha256sum "$dst" 2>/dev/null | awk '{print $1}' || true)
+  if [ "$got" != "$want_sha" ]; then
+    rm -f "$dst" 2>/dev/null || true
+    echo "SSH 流式传输 SHA256 校验不一致: 期望 $want_sha，实际 $got" >&2
+    exit 1
+  fi
+fi
+chmod 0755 "$dst"
+echo "RELAY_OK=1"
+`, shellQuote(remoteTmpPath), shellQuote(strings.ToLower(spec.SHA256)))
+}
+
+func verifyGzippedFysingboxSHA256(gzBytes []byte, wantSHA string) error {
+	zr, err := gzip.NewReader(bytes.NewReader(gzBytes))
+	if err != nil {
+		return fmt.Errorf("gzip 格式校验失败: %w", err)
+	}
+	defer zr.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, zr); err != nil {
+		return fmt.Errorf("gzip 解压校验失败: %w", err)
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if !strings.EqualFold(got, wantSHA) {
+		return fmt.Errorf("SHA256 校验不匹配: 期望 %s，实际 %s", wantSHA, got)
+	}
+	return nil
+}
+
+func localFysingboxSearchPaths(spec fysingboxArchSpec) []string {
+	var paths []string
+	cacheDir := filepath.Join(os.TempDir(), "santianshell-fysingbox-cache")
+	paths = append(paths, filepath.Join(cacheDir, strings.ToLower(spec.SHA256)+".gz"))
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		paths = append(paths,
+			filepath.Join(exeDir, "kernel", "fysingbox", spec.GzFileName),
+			filepath.Join(exeDir, "..", "..", "kernel", "fysingbox", spec.GzFileName),
+		)
+	}
+	if wd, err := os.Getwd(); err == nil {
+		paths = append(paths, filepath.Join(wd, "kernel", "fysingbox", spec.GzFileName))
+	}
+	return paths
+}
+
+func fetchFysingboxGzToLocalCache(spec fysingboxArchSpec, customURLs []string) ([]byte, string, error) {
+	for _, p := range localFysingboxSearchPaths(spec) {
+		if data, err := os.ReadFile(p); err == nil && len(data) > 0 {
+			if verifyGzippedFysingboxSHA256(data, spec.SHA256) == nil {
+				return data, "local-cache:" + filepath.Base(p), nil
+			}
+		}
+	}
+
+	urls := customURLs
+	if len(urls) == 0 {
+		urls = fysingboxGitDownloadURLs(spec)
+	}
+
+	transports := []*http.Transport{
+		{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 20 * time.Second},
+		{Proxy: nil, ResponseHeaderTimeout: 20 * time.Second},
+	}
+
+	var errs []string
+	for _, tr := range transports {
+		httpClient := &http.Client{Transport: tr, Timeout: 120 * time.Second}
+		for _, u := range urls {
+			req, reqErr := http.NewRequest(http.MethodGet, u, nil)
+			if reqErr != nil {
+				continue
+			}
+			req.Header.Set("Cache-Control", "no-cache")
+			req.Header.Set("User-Agent", "SanTianShell-FysingboxFetcher/1.0")
+			resp, doErr := httpClient.Do(req)
+			if doErr != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", u, doErr))
+				continue
+			}
+			body, readErr := io.ReadAll(io.LimitReader(resp.Body, 120<<20))
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK || readErr != nil {
+				errs = append(errs, fmt.Sprintf("%s: HTTP %d (%v)", u, resp.StatusCode, readErr))
+				continue
+			}
+			if vErr := verifyGzippedFysingboxSHA256(body, spec.SHA256); vErr != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", u, vErr))
+				continue
+			}
+			cacheDir := filepath.Join(os.TempDir(), "santianshell-fysingbox-cache")
+			_ = os.MkdirAll(cacheDir, 0o755)
+			cacheFile := filepath.Join(cacheDir, strings.ToLower(spec.SHA256)+".gz")
+			_ = os.WriteFile(cacheFile, body, 0o644)
+			return body, u, nil
+		}
+	}
+	if len(errs) > 4 {
+		errs = errs[:4]
+	}
+	return nil, "", fmt.Errorf("本机从 GitHub 拉取内核兜底也未成功: %s", strings.Join(errs, "; "))
 }
 
 func buildFysingboxDeployScript(stagedTmpPath string, spec fysingboxArchSpec) string {
@@ -451,13 +629,30 @@ func (s *Service) DeploySingboxWithProgress(alias string, onProgress func(Deploy
 		pullCmd := s.wrapRootCommand(vps, remoteFysingboxGitPullCommand(probe.TmpPath, spec))
 		pullRes := executeSSH(client, pullCmd, 180)
 		if !pullRes.Success || !strings.Contains(pullRes.Stdout, "PREFETCH_OK=1") {
-			cleanupRemoteTmp()
-			pullRes.Success = false
-			pullRes.Message = "从 Git 仓库拉取 fysingbox 内核失败: " + firstNonEmpty(strings.TrimSpace(pullRes.Stderr), strings.TrimSpace(pullRes.Stdout), pullRes.Message)
-			return pullRes
+			remoteDiag := firstNonEmpty(strings.TrimSpace(pullRes.Stderr), strings.TrimSpace(pullRes.Stdout), pullRes.Message)
+			emit(50, "远端直拉受限，正在由本机从 Git 拉取内核并经 SSH 流式下发...", fmt.Sprintf("远端直连 GitHub 受限（%s），正在自动切换本机拉取 Git 内核并通过 SSH 流式传输至服务器...", remoteDiag))
+			gzBytes, srcDesc, fetchErr := fetchFysingboxGzToLocalCache(spec, nil)
+			if fetchErr != nil {
+				cleanupRemoteTmp()
+				pullRes.Success = false
+				pullRes.Message = fmt.Sprintf("从 Git 仓库拉取 fysingbox 内核失败: %s；且%v", remoteDiag, fetchErr)
+				return pullRes
+			}
+			emit(60, "本机已获取校验通过的 Git 内核包，正在经 SSH 流式解压传输...", fmt.Sprintf("本机已获取内核包 (%s, %.1f MB)，正在经 SSH 流式解压并校验 SHA256...", srcDesc, float64(len(gzBytes))/(1024*1024)))
+			relayRes := executeSSHWithInput(client, remoteFysingboxStdinReceiveCommand(probe.TmpPath, spec), gzBytes, 240)
+			if !relayRes.Success || !strings.Contains(relayRes.Stdout, "RELAY_OK=1") {
+				cleanupRemoteTmp()
+				relayDiag := firstNonEmpty(strings.TrimSpace(relayRes.Stderr), strings.TrimSpace(relayRes.Stdout), relayRes.Message)
+				relayRes.Success = false
+				relayRes.Message = fmt.Sprintf("远端直拉受限（%s），且经 SSH 流式传输内核失败: %s", remoteDiag, relayDiag)
+				return relayRes
+			}
+			stagedTmpPath = probe.TmpPath
+			emit(70, "经 SSH 流式传输并校验 SHA256 成功", "内核经 SSH 流式解压完成，远端 SHA256 校验完全一致。")
+		} else {
+			stagedTmpPath = probe.TmpPath
+			emit(70, "Git 内核拉取并校验 SHA256 成功", "Git 仓库拉取完成，SHA256 校验完全一致。")
 		}
-		stagedTmpPath = probe.TmpPath
-		emit(70, "Git 内核拉取并校验 SHA256 成功", "Git 仓库拉取完成，SHA256 校验完全一致。")
 	}
 
 	emit(80, "正在校验配置并原子切换 fysingbox 内核...", "正在执行 sing-box check 配置预检、备份原内核并重启服务...")

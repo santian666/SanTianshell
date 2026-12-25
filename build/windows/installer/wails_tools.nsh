@@ -14,7 +14,7 @@
     !define INFO_PRODUCTNAME "SanTianShell"
 !endif
 !ifndef INFO_PRODUCTVERSION
-    !define INFO_PRODUCTVERSION "0.1.73"
+    !define INFO_PRODUCTVERSION "0.1.74"
 !endif
 !ifndef INFO_COPYRIGHT
     !define INFO_COPYRIGHT "Copyright SanTianShell"
