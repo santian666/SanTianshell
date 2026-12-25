@@ -367,3 +367,100 @@ test("删除记录页面具备实时关键词状态筛选、当页并发测速�
   assert.match(nodeMain, /function selectDeletedByTestStatus\(wantSuccess\)/);
   assert.match(nodeStyle, /\.record-table\s*\{[\s\S]*width:\s*100%[\s\S]*min-width:\s*100%[\s\S]*table-layout:\s*fixed/);
 });
+
+test("端口限速卸载与清空独立规则所使用的 showConfirmModal 正常工作且确认弹窗层级高于限速弹窗", async () => {
+  const nodeMain = readFileSync(fileURLToPath(new URL("../src/node-mode/main.js", import.meta.url)), "utf8");
+  const nodeStyle = readFileSync(fileURLToPath(new URL("../src/node-mode/style.css", import.meta.url)), "utf8");
+
+  assert.match(nodeStyle, /#confirmModal\s*\{\s*z-index:\s*90;/);
+
+  const startFn = nodeMain.indexOf("let confirmResolver = null;");
+  const endFn = nodeMain.indexOf("async function copyText(");
+  assert.notEqual(startFn, -1);
+  assert.notEqual(endFn, -1);
+  const confirmSnippet = nodeMain.slice(startFn, endFn);
+
+  const uninstallStart = nodeMain.indexOf("async function uninstallPortLimitFromModal()");
+  const uninstallEnd = nodeMain.indexOf("function renderPortLimitPanel(");
+  assert.notEqual(uninstallStart, -1);
+  assert.notEqual(uninstallEnd, -1);
+  const uninstallSnippet = nodeMain.slice(uninstallStart, uninstallEnd);
+
+  const makeEl = (initialText = "", initialClass = "") => {
+    const classes = new Set(initialClass.split(/\s+/).filter(Boolean));
+    return {
+      textContent: initialText,
+      value: "",
+      disabled: false,
+      get className() {
+        return Array.from(classes).join(" ");
+      },
+      set className(val) {
+        classes.clear();
+        String(val || "").split(/\s+/).filter(Boolean).forEach((c) => classes.add(c));
+      },
+      classList: {
+        add: (...items) => items.forEach((c) => classes.add(c)),
+        remove: (...items) => items.forEach((c) => classes.delete(c)),
+        contains: (c) => classes.has(c),
+      },
+      focus() {},
+    };
+  };
+
+  const dom = {
+    confirmModal: makeEl("", "modal hidden"),
+    confirmTitle: makeEl("确认操作"),
+    confirmMessage: makeEl(""),
+    confirmInput: makeEl("", "hidden"),
+    confirmOkBtn: makeEl("确认", "btn primary"),
+    confirmCancelBtn: makeEl("取消", "btn secondary"),
+    plUninstallBtn: makeEl("卸载", "btn small danger-soft"),
+  };
+
+  let uninstalledAlias = "";
+  let appliedResult = null;
+  const ctx = {
+    el: (id) => dom[id] || null,
+    setText: (id, text) => { if (dom[id]) dom[id].textContent = text; },
+    setTimeout,
+    portLimitState: { alias: "HZ德国", busy: false, status: { version: "1.0.7" }, diagnostics: {}, editingPort: 80 },
+    stopPortLimitAutoRefresh: () => {},
+    plShowFeedback: () => {},
+    frontendErrorMessage: (err, fb) => err?.message || fb,
+    applyPortLimitStateResult: (res) => { appliedResult = res; },
+    api: {
+      UninstallPortLimit: async (alias) => {
+        uninstalledAlias = alias;
+        return { success: true, message: "PortLimit 已彻底卸载", stdout: "ok", stderr: "" };
+      },
+    },
+  };
+
+  const fns = vm.runInNewContext(
+    `(() => { ${confirmSnippet}\n${uninstallSnippet}\nreturn { showConfirmModal, appConfirm, closeConfirmModal, uninstallPortLimitFromModal }; })()`,
+    ctx,
+  );
+
+  // 1) 点击卸载 -> 弹出确认框，标题/按钮文本/danger 样式均正确设置，取消时不调用后端
+  const cancelFlow = fns.uninstallPortLimitFromModal();
+  assert.equal(dom.confirmModal.classList.contains("hidden"), false);
+  assert.equal(dom.confirmTitle.textContent, "卸载 PortLimit");
+  assert.equal(dom.confirmOkBtn.textContent, "确认卸载");
+  assert.equal(dom.confirmOkBtn.className, "btn danger");
+  fns.closeConfirmModal(false);
+  await cancelFlow;
+  assert.equal(uninstalledAlias, "");
+  assert.equal(dom.confirmOkBtn.textContent, "确认");
+  assert.equal(dom.confirmOkBtn.className, "btn primary");
+
+  // 2) 再次点击卸载并确认 -> 正常调用 api.UninstallPortLimit 并切换到未安装状态
+  const okFlow = fns.uninstallPortLimitFromModal();
+  assert.equal(dom.confirmModal.classList.contains("hidden"), false);
+  fns.closeConfirmModal(true);
+  await okFlow;
+  assert.equal(uninstalledAlias, "HZ德国");
+  assert.equal(appliedResult?.state, "not_installed");
+  assert.equal(dom.plUninstallBtn.disabled, false);
+  assert.equal(dom.plUninstallBtn.textContent, "卸载");
+});

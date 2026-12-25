@@ -743,35 +743,87 @@ async function saveDetailJson() {
 }
 
 let confirmResolver = null;
-function appConfirm(message, title = "确认操作") {
+function showConfirmModal(message, options = {}) {
+  const opts = typeof options === "string" ? { title: options } : (options || {});
+  const title = opts.title || "确认操作";
+  const okText = opts.okText || "确认";
+  const cancelText = opts.cancelText || "取消";
+  const okClass = String(opts.okClass || "").trim();
   return new Promise((resolve) => {
+    if (confirmResolver) {
+      const prev = confirmResolver;
+      confirmResolver = null;
+      prev(false);
+    }
     confirmResolver = resolve;
     setText("confirmTitle", title);
     setText("confirmMessage", message);
     const input = el("confirmInput");
-    input.classList.add("hidden");
-    input.value = "";
-    el("confirmOkBtn").classList.remove("danger");
-    el("confirmModal").classList.remove("hidden");
+    if (input) {
+      input.classList.add("hidden");
+      input.value = "";
+    }
+    const okBtn = el("confirmOkBtn");
+    if (okBtn) {
+      okBtn.textContent = okText;
+      okBtn.className = okClass ? `btn ${okClass}` : "btn primary";
+    }
+    const cancelBtn = el("confirmCancelBtn");
+    if (cancelBtn) {
+      cancelBtn.textContent = cancelText;
+    }
+    el("confirmModal")?.classList.remove("hidden");
   });
 }
 
-function appPrompt(message, title = "确认操作") {
+function appConfirm(message, title = "确认操作") {
+  return showConfirmModal(message, { title });
+}
+
+function appPrompt(message, title = "确认操作", options = {}) {
+  const opts = options || {};
+  const okText = opts.okText || "确认";
+  const cancelText = opts.cancelText || "取消";
+  const okClass = String(opts.okClass || "danger").trim();
   return new Promise((resolve) => {
+    if (confirmResolver) {
+      const prev = confirmResolver;
+      confirmResolver = null;
+      prev(false);
+    }
     confirmResolver = resolve;
     setText("confirmTitle", title);
     setText("confirmMessage", message);
     const input = el("confirmInput");
-    input.classList.remove("hidden");
-    input.value = "";
-    el("confirmOkBtn").classList.add("danger");
-    el("confirmModal").classList.remove("hidden");
-    setTimeout(() => input.focus(), 30);
+    if (input) {
+      input.classList.remove("hidden");
+      input.value = "";
+    }
+    const okBtn = el("confirmOkBtn");
+    if (okBtn) {
+      okBtn.textContent = okText;
+      okBtn.className = okClass ? `btn ${okClass}` : "btn primary";
+    }
+    const cancelBtn = el("confirmCancelBtn");
+    if (cancelBtn) {
+      cancelBtn.textContent = cancelText;
+    }
+    el("confirmModal")?.classList.remove("hidden");
+    setTimeout(() => input?.focus(), 30);
   });
 }
 
 function closeConfirmModal(value = false) {
-  el("confirmModal").classList.add("hidden");
+  el("confirmModal")?.classList.add("hidden");
+  const okBtn = el("confirmOkBtn");
+  if (okBtn) {
+    okBtn.textContent = "确认";
+    okBtn.className = "btn primary";
+  }
+  const cancelBtn = el("confirmCancelBtn");
+  if (cancelBtn) {
+    cancelBtn.textContent = "取消";
+  }
   if (confirmResolver) {
     const resolver = confirmResolver;
     confirmResolver = null;
@@ -6121,7 +6173,16 @@ on("confirmCloseBtn", "click", () => closeConfirmModal(false));
 on("confirmCancelBtn", "click", () => closeConfirmModal(false));
 on("confirmOkBtn", "click", () => {
   const input = el("confirmInput");
-  closeConfirmModal(input.classList.contains("hidden") ? true : input.value);
+  closeConfirmModal(!input || input.classList.contains("hidden") ? true : input.value);
+});
+el("confirmModal")?.addEventListener("click", (event) => {
+  if (event.target === el("confirmModal")) closeConfirmModal(false);
+});
+el("confirmInput")?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    el("confirmOkBtn")?.click();
+  }
 });
 on("selectAllDeletedInput", "change", () => {
   const checked = Boolean(el("selectAllDeletedInput")?.checked);
