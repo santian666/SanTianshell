@@ -1,9 +1,22 @@
 package core
 
 import (
+	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func TestParsePortLimitSpeed(t *testing.T) {
@@ -156,5 +169,169 @@ func TestBuildPortLimitDeployCommandPreservesConfigAndSyncsFQSysctl(t *testing.T
 	}
 	if !strings.Contains(cmd, portLimitInstallURL) {
 		t.Fatalf("deploy command missing install URL: %s", cmd)
+	}
+	if strings.Contains(cmd, "| bash") {
+		t.Fatalf("deploy command must not use unsafe '| bash' pipe that swallows curl 503 errors: %s", cmd)
+	}
+	for _, want := range []string{
+		portLimitReleaseDownloadBase,
+		"https://gh-proxy.com/",
+		"https://ghproxy.net/",
+		"7f454c46",
+		"PORTLIMIT_INSTALL_OK=1",
+	} {
+		if !strings.Contains(cmd, want) {
+			t.Fatalf("deploy command missing expected resilient token %q", want)
+		}
+	}
+}
+
+func TestInstallPortLimitFallsBackToLocalSSHRelayOnRemote503(t *testing.T) {
+	// Mock local binary download server returning a valid >1MB ELF binary
+	fakeELF := append([]byte{0x7f, 'E', 'L', 'F'}, bytes.Repeat([]byte{0x90}, (1<<20)+512)...)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(fakeELF)
+	}))
+	defer srv.Close()
+
+	cacheFile := filepath.Join(os.TempDir(), "santianshell-portlimit-cache", "portlimit-"+portLimitRecommendedVersion+"-linux-amd64")
+	_ = os.Remove(cacheFile)
+	defer os.Remove(cacheFile)
+
+	prevOverride := portLimitLocalFetchURLsOverride
+	portLimitLocalFetchURLsOverride = func(goarch string) []string {
+		return []string{srv.URL + "/portlimit-linux-" + goarch}
+	}
+	defer func() { portLimitLocalFetchURLsOverride = prevOverride }()
+
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverCfg := &ssh.ServerConfig{
+		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+			return nil, nil
+		},
+	}
+	serverCfg.AddHostKey(hostSigner)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var relayInstalled atomic.Bool
+	var receivedBytes atomic.Int64
+
+	go func() {
+		for {
+			rawConn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			go func(nc net.Conn) {
+				defer nc.Close()
+				sConn, chans, reqs, hsErr := ssh.NewServerConn(nc, serverCfg)
+				if hsErr != nil {
+					return
+				}
+				defer sConn.Close()
+				go ssh.DiscardRequests(reqs)
+				for newCh := range chans {
+					if newCh.ChannelType() != "session" {
+						_ = newCh.Reject(ssh.UnknownChannelType, "unsupported")
+						continue
+					}
+					ch, chReqs, chErr := newCh.Accept()
+					if chErr != nil {
+						continue
+					}
+					go func(channel ssh.Channel, in <-chan *ssh.Request) {
+						defer channel.Close()
+						for req := range in {
+							if req.Type != "exec" || len(req.Payload) < 4 {
+								if req.WantReply {
+									_ = req.Reply(false, nil)
+								}
+								continue
+							}
+							cmdText := string(req.Payload[4:])
+							if req.WantReply {
+								_ = req.Reply(true, nil)
+							}
+							switch {
+							case strings.Contains(cmdText, "try_dl_bin"):
+								// Simulate remote VPS getting HTTP 503 on all direct GitHub / mirror attempts
+								_, _ = io.WriteString(channel, "REMOTE_ARCH=x86_64\n")
+								_, _ = io.WriteString(channel.Stderr(), "curl: (22) The requested URL returned error: 503\n")
+								_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 1})
+							case strings.Contains(cmdText, "PL_STAGE="):
+								_, _ = io.WriteString(channel, "PL_STAGE=/var/tmp/santianshell-portlimit.mock1\n")
+								_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+							case strings.Contains(cmdText, "PL_RELAY_RECV_OK=1"):
+								data, _ := io.ReadAll(channel)
+								receivedBytes.Store(int64(len(data)))
+								_, _ = io.WriteString(channel, "PL_RELAY_RECV_OK=1\n")
+								_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+							case strings.Contains(cmdText, ".portlimit-relay-install."):
+								relayInstalled.Store(true)
+								_, _ = io.WriteString(channel, "PORTLIMIT_INSTALL_OK=1\n")
+								_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+							case strings.Contains(cmdText, "__PL_META__"):
+								if relayInstalled.Load() {
+									statusJSON := `{"ok":true,"status":{"version":"1.0.7","uptime_seconds":2,"config":{"enabled":true,"port_min":10000,"port_max":60000,"default_rate_bps":0,"display_unit":"Mbps","direction":"both","mode":"range","port_overrides":{},"whitelist_ports":[]},"engine":{"backend":"ebpf-clsact","edt_supported":true,"ecn_supported":true,"attachments":[]},"active_limited_count":0,"listening_in_range":10,"total_tx_rate_bps":0,"total_rx_rate_bps":0,"ssh_protected_ports":[22],"ports":[],"mem_alloc_bytes":4194304,"goroutines":10}}`
+									_, _ = io.WriteString(channel, "__PL_META__installed=1;active=1;sock=1\n__PL_JSON__"+statusJSON+"\n")
+								} else {
+									_, _ = io.WriteString(channel, "__PL_META__installed=0;active=0;sock=0\n")
+								}
+								_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+							default:
+								_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+							}
+							return
+						}
+					}(ch, chReqs)
+				}
+			}(rawConn)
+		}
+	}()
+
+	host, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+	connector := func(v VPS, _ int) (*ssh.Client, func(), error) {
+		c, dialErr := ssh.Dial("tcp", ln.Addr().String(), &ssh.ClientConfig{
+			User:            v.Username,
+			Auth:            []ssh.AuthMethod{ssh.Password(v.Password)},
+			HostKeyCallback: ssh.FixedHostKey(hostSigner.PublicKey()),
+		})
+		if dialErr != nil {
+			return nil, nil, dialErr
+		}
+		return c, func() { _ = c.Close() }, nil
+	}
+
+	svc := NewServiceWithConnectors(t.TempDir(), connector, connector)
+	if err := svc.SaveVPS(VPS{
+		Alias:    "Cogent",
+		Address:  host,
+		Port:     port,
+		Username: "root",
+		Password: "secret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	st := svc.InstallPortLimit("Cogent")
+	if !st.Success || st.State != "running" || st.Status == nil {
+		t.Fatalf("expected InstallPortLimit to succeed via SSH relay after remote 503, got: %+v", st)
+	}
+	if receivedBytes.Load() != int64(len(fakeELF)) || !relayInstalled.Load() {
+		t.Fatalf("expected %d bytes relayed (got %d) and relayInstalled=true (%v)", len(fakeELF), receivedBytes.Load(), relayInstalled.Load())
 	}
 }

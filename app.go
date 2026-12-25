@@ -37,7 +37,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const appVersion = "0.1.74"
+const appVersion = "0.1.75"
 
 const (
 	maxAIModelsResponseSize  = 2 << 20

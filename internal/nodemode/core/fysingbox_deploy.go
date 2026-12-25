@@ -16,7 +16,7 @@ import (
 
 const (
 	FysingboxCoreVersion       = "1.14.8-fysingbox-1.9.0"
-	FysingboxReleaseAssetTag   = "v0.1.74"
+	FysingboxReleaseAssetTag   = "v0.1.75"
 	FysingboxReleaseLatestBase = "https://github.com/santian666/SanTianshell/releases/latest/download"
 	FysingboxReleaseBaseURL    = "https://github.com/santian666/SanTianshell/releases/download/" + FysingboxReleaseAssetTag
 	FysingboxGitTagRawBaseURL  = "https://raw.githubusercontent.com/santian666/SanTianshell/" + FysingboxReleaseAssetTag + "/kernel/fysingbox"
