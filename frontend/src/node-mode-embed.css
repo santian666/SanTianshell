@@ -98,6 +98,15 @@
 :root[data-shell-theme="dark"] .outbound-batch-toggle.active{background:#1e3a8a80;border-left-color:#3b82f6;color:#7dd3fc}
 :root[data-shell-theme="dark"] .outbound-batch-popover{background:#142036;border-color:#334155;box-shadow:0 16px 36px rgba(0,0,0,0.68)}
 :root[data-shell-theme="dark"] .outbound-batch-popover textarea{background:#080d18;border-color:#2b3b55;color:#f1f5f9}
+:root[data-shell-theme="dark"] .node-more-trigger.active{background:#182742;border-color:#38bdf8;color:#7dd3fc}
+:root[data-shell-theme="dark"] .node-more-portal{background:#142036;border-color:#334155;box-shadow:0 16px 36px rgba(0,0,0,0.68)}
+:root[data-shell-theme="dark"] .node-more-item{color:#f1f5f9}
+:root[data-shell-theme="dark"] .node-more-item:hover:not(:disabled),
+:root[data-shell-theme="dark"] .node-more-item:focus-visible:not(:disabled){background:#1e2f4d;color:#bae6fd}
+:root[data-shell-theme="dark"] .node-more-item.danger{color:#ff7b89}
+:root[data-shell-theme="dark"] .node-more-item.danger:hover:not(:disabled),
+:root[data-shell-theme="dark"] .node-more-item.danger:focus-visible:not(:disabled){background:rgba(244,63,94,0.18);color:#fda4af}
+:root[data-shell-theme="dark"] .node-more-divider{background:#26334a}
 :root[data-shell-theme="dark"] .filter-combo-option{color:#f1f5f9}
 :root[data-shell-theme="dark"] .filter-combo-option:hover,
 :root[data-shell-theme="dark"] .filter-combo-option:focus{color:#bae6fd;background:#182742}

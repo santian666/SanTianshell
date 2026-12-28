@@ -36,9 +36,16 @@ type Service struct {
 	ipInfoCache           map[string]IPInfo
 	nodeConfigMu          sync.RWMutex
 	nodeConfigAliasLocks  sync.Map
-	nodeCacheMu           sync.Mutex
-	nodeCacheSignature    string
-	nodeCache             []NodeSummary
+	nodeCacheMu             sync.Mutex
+	nodeCacheSignature      string
+	nodeCache               []NodeSummary
+	sbConfigRawSignature    string
+	sbConfigRawByAlias      map[string]map[string]json.RawMessage
+	deletedCacheMu          sync.Mutex
+	deletedCacheSig         string
+	deletedCacheExpiresAt   time.Time
+	deletedCacheEpoch       uint64
+	deletedCacheItems       []DeletedRecord
 	middleSettingsMu        sync.Mutex
 	autoDeleteRunMu         sync.Mutex
 	autoDeleteSchedulerMu   sync.Mutex
@@ -885,7 +892,17 @@ func (s *Service) invalidateNodeCache() {
 	s.nodeCacheMu.Lock()
 	s.nodeCacheSignature = ""
 	s.nodeCache = nil
+	s.sbConfigRawSignature = ""
+	s.sbConfigRawByAlias = nil
 	s.nodeCacheMu.Unlock()
+}
+
+func (s *Service) invalidateDeletedRecordsCache() {
+	s.deletedCacheMu.Lock()
+	s.deletedCacheEpoch++
+	s.deletedCacheSig = ""
+	s.deletedCacheItems = nil
+	s.deletedCacheMu.Unlock()
 }
 
 func (s *Service) sshPath() string {

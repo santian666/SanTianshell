@@ -3,6 +3,8 @@ import { SearchAddon } from "@xterm/addon-search";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import appIcon from "./assets/app-icon.png";
+import { createPortForwardController } from "./port-forward-ui.js";
+import { createQuickCommandsController } from "./quick-commands-ui.js";
 import "./style.css";
 import "./layout.css";
 
@@ -155,7 +157,7 @@ app.innerHTML = `
     <div class="ai-tools"><select id="providerTop"><option value="">暂无供应商</option></select><button id="aiSettings">AI 供应商</button><button id="clearAIChat" type="button" title="清空当前对话与记忆">清空</button></div>
     <div class="model-row"><select id="modelTop"><option value="">未配置模型</option></select><span class="ai-row-label">模型</span></div>
     <div class="model-row permission-row"><select id="aiPermission" aria-label="AI 权限"><option value="suggest">建议</option><option value="review">审核</option><option value="managed">托管</option></select><span class="ai-row-label">权限</span></div>
-    <div id="chat"><div class="bubble system"><b>AI 服务器助手</b><br>用自然语言说明目标（诊断、部署、排障、优化或批量运维）。支持实时终端交互、内联确认方案、Markdown 命令一键执行。</div><div class="bubble notice"><b>✦ 权限模式</b><br>“建议”：只读排查并给出可一键执行的命令方案。<br>“审核”：变更命令先在对话内确认再执行。<br>“托管”：自动规划、执行、排错并验证到完成。</div></div>
+    <div id="chat"><div class="bubble system"><b>AI 服务器助手</b><br>直接输入目标即可排查或执行（建议：只读方案｜审核：确认后执行｜托管：自动完成）。</div></div>
     <div id="aiQuickChips" class="ai-quick-chips" aria-label="快捷运维助手提示"><button type="button" data-prompt="全面检查当前服务器的 CPU、内存、负载、磁盘与异常进程，给出健康报告。">全面体检</button><button type="button" data-prompt="排查当前服务器监听端口、网络连接数、防火墙与连通性状态。">网络端口</button><button type="button" data-prompt="检查当前系统失败的服务（systemd）与最近关键错误日志，定位原因。">服务排障</button><button type="button" data-prompt="分析磁盘占用最高的目录与大文件，给出安全清理方案。">磁盘分析</button><button type="button" data-prompt="检查 SSH 登录记录、开放端口和基础安全加固建议。">安全检查</button></div>
     <form id="aiForm"><div class="ai-input-meta"><span id="aiTargetHost" class="ai-target-pill">未选主机</span><button id="attachTerminalCtx" type="button" class="ai-ctx-btn" aria-pressed="false" title="提问时自动附带当前终端屏幕最近 150 行输出">📎 附带终端</button></div><textarea id="question" placeholder="输入服务器需求，Enter 发送，Shift+Enter 换行"></textarea><div><small id="aiModeHint">未配置 AI</small><span class="ai-form-actions"><button id="stopAI" class="hidden" type="button">停止</button><button id="sendAI" class="primary">执行</button></span></div></form>
   </aside>
@@ -165,7 +167,7 @@ app.innerHTML = `
 <div id="editorModal" class="modal hidden"><div class="dialog editor"><div class="editor-head"><h3 id="editorTitle">远程编辑</h3><span id="editorState">已同步</span></div><textarea id="editor"></textarea><div class="actions"><button id="downloadEdit" type="button">下载</button><button type="button" class="cancelEdit">关闭</button><button id="saveEdit" class="primary" type="button">保存并同步</button></div></div></div>
 <div id="aiModal" class="modal hidden"><form id="aiConfigForm" class="dialog ai-config"><h3 id="aiConfigTitle">新增 AI 供应商</h3><input type="hidden" id="providerId"><label>供应商名称<input id="providerName" placeholder="填写实际供应商名称"></label><label>兼容 OpenAI 的 API 地址<input id="endpoint" placeholder="https://example.com/v1"></label><label>API Key<div class="password-eye-box"><input id="apiKey" type="password"><button class="password-eye-btn" type="button" data-eye-target="apiKey" aria-label="查看 API Key" aria-pressed="false" title="点击查看完整 API Key"></button><button class="password-copy-btn" type="button" data-copy-target="apiKey" aria-label="复制 API Key" title="复制完整 API Key"></button></div></label><div class="ai-config-model"><div class="ai-config-model-head"><span>模型</span><button id="fetchProviderModels" type="button">获取 API 模型</button></div><select id="providerModelSelect" aria-label="选择已缓存模型"><option value="">暂无缓存模型</option></select><small id="modelCacheHint">获取后将随供应商配置自动缓存</small></div><label>权限<select id="mode"><option value="suggest">建议</option><option value="review">审核</option><option value="managed">托管</option></select></label><div class="actions"><button id="deleteProvider" class="hidden" type="button">删除</button><button type="button" class="cancelAI">取消</button><button class="primary">保存</button></div></form></div>
 <section id="aboutPage" class="about-page hidden"><div class="about-page-head"><div><h2>关于 SanTianShell</h2><span>Windows 桌面远程管理工具</span></div><button id="closeAbout">返回主机页面</button></div><div class="about-grid"><article><h3>软件信息</h3><dl><dt>软件版本</dt><dd id="aboutVersion">—</dd><dt>技术架构</dt><dd id="aboutFramework">—</dd><dt>运行平台</dt><dd id="aboutPlatform">—</dd><dt>Go 版本</dt><dd id="aboutGo">—</dd><dt>数据目录</dt><dd id="aboutDataDir">—</dd></dl></article><article><h3>日志与诊断</h3><p>如果遇到问题，您可以导出日志文件发送给开发者以帮助排查问题。</p><dl><dt>日志目录</dt><dd id="aboutLogDir">—</dd></dl><div class="about-actions"><button id="openLogs" class="primary">打开日志目录</button><button id="exportLogs">导出日志文件</button></div></article><article><h3>主要功能</h3><p>SSH、RDP、SFTP、远程编辑、系统监控、节点模式和 AI 辅助。</p><p><b>节点模式：</b>统一管理 VPS，支持 Sing-box 部署与状态维护、节点生成、代理检测、中转加速、流量查看及配置备份还原。</p><p>主机密码与 AI Key 使用当前 Windows 用户的 DPAPI 加密后保存在本机。</p></article></div></section>
-<section id="settingsPage" class="settings-page hidden"><div class="settings-head"><div><h2>全局设置</h2><span>下载、启动、更新、迁移、AI 与安全</span></div><button id="closeSettings" class="primary">进入工作台</button></div><form id="globalSettingsForm" class="settings-grid"><article class="download-startup-settings"><h3>下载与启动</h3><label>下载保存路径<div class="directory-setting"><input id="downloadDirectory" readonly><button id="selectDownloadDirectory" type="button">选择文件夹</button></div></label><label class="setting-check"><input id="autoStartSetting" type="checkbox">开机自动启动 SanTianShell</label><div class="inline-update-block"><div class="setting-card-head"><div class="inline-update-title"><h4>软件更新</h4><span id="settingsAppVersion" class="security-status">v0.1.77</span></div><span id="settingsUpdateBadge" class="update-new-pill hidden">有新版本</span></div><div class="update-actions-row"><button id="checkAppUpdateBtn" class="primary" type="button">检查更新</button><span id="appUpdateCheckHint" class="update-check-hint">原地纯净更新，保留本地主机、密钥和配置数据</span></div></div></article><article class="ai-settings"><div class="setting-card-head"><h3>AI 配置</h3><button id="manageAI" class="primary" type="button">新增供应商</button></div><div id="settingsAIProviders" class="settings-ai-providers"></div></article><article class="security-settings"><div class="security-heading"><h3>软件密保</h3><span id="securityStatus" class="security-status">未设置</span></div><p>用于启动解锁和导出验证。密保不保存明文，请妥善保管。</p><div class="security-options"><label class="setting-check"><input id="lockStartupSetting" type="checkbox">启动时要求解锁</label><label class="setting-check"><input id="protectExportSetting" type="checkbox">导出主机时再次验证</label></div><div id="securityPasswordFields" class="security-password-grid hidden"><label id="currentSecurityField">当前密保<div class="password-input"><input id="currentSecurityPassword" type="password" autocomplete="current-password"><button class="password-toggle" data-password-target="currentSecurityPassword" type="button" aria-pressed="false">显示</button></div></label><label id="newSecurityField">新密保<div class="password-input"><input id="newSecurityPassword" type="password" autocomplete="new-password" placeholder="8～128 个字符"><button class="password-toggle" data-password-target="newSecurityPassword" type="button" aria-pressed="false">显示</button></div></label><label id="confirmSecurityField">确认新密保<div class="password-input"><input id="confirmSecurityPassword" type="password" autocomplete="new-password"><button class="password-toggle" data-password-target="confirmSecurityPassword" type="button" aria-pressed="false">显示</button></div></label></div><small id="securityHint" class="security-hint">启用任一保护选项后设置密保。</small><div id="securityMessage" class="security-inline-message" role="status" aria-live="polite"></div></article><article class="migration-settings"><div class="security-heading"><h3>数据迁移</h3><span class="security-status">AES-256 加密</span></div><p>换新电脑时一键打包全部主机密码、外部 SSH 私钥、凭证库、AI 配置、节点模式、中转设置与历史备份，跨电脑 1:1 无损还原。</p><div class="migration-actions"><button id="exportMigrationBtn" class="primary" type="button">导出迁移包</button><button id="importMigrationBtn" type="button">导入迁移包</button></div></article><article class="ai-preset-settings"><h3>AI 附加偏好</h3><label><textarea id="aiPresetPrompt" spellcheck="false" placeholder="例如：回复更简洁，优先使用系统软件源"></textarea></label><small>这里只填写附加偏好，内置 AI 运维框架与安全规则始终生效；留空表示不添加偏好。</small></article><footer><button class="primary">保存设置</button></footer></form></section>
+<section id="settingsPage" class="settings-page hidden"><div class="settings-head"><div><h2>全局设置</h2><span>下载、启动、更新、迁移、AI 与安全</span></div><button id="closeSettings" class="primary">进入工作台</button></div><form id="globalSettingsForm" class="settings-grid"><article class="download-startup-settings"><h3>下载与启动</h3><label>下载保存路径<div class="directory-setting"><input id="downloadDirectory" readonly><button id="selectDownloadDirectory" type="button">选择文件夹</button></div></label><label class="setting-check"><input id="autoStartSetting" type="checkbox">开机自动启动 SanTianShell</label><div class="inline-update-block"><div class="setting-card-head"><div class="inline-update-title"><h4>软件更新</h4><span id="settingsAppVersion" class="security-status">${typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? `v${__APP_VERSION__}` : ""}</span></div><span id="settingsUpdateBadge" class="update-new-pill hidden">有新版本</span></div><div class="update-actions-row"><button id="checkAppUpdateBtn" class="primary" type="button">检查更新</button><span id="appUpdateCheckHint" class="update-check-hint">原地纯净更新，保留本地主机、密钥和配置数据</span></div></div></article><article class="ai-settings"><div class="setting-card-head"><h3>AI 配置</h3><button id="manageAI" class="primary" type="button">新增供应商</button></div><div id="settingsAIProviders" class="settings-ai-providers"></div></article><article class="security-settings"><div class="security-heading"><h3>软件密保</h3><span id="securityStatus" class="security-status">未设置</span></div><p>用于启动解锁和导出验证。密保不保存明文，请妥善保管。</p><div class="security-options"><label class="setting-check"><input id="lockStartupSetting" type="checkbox">启动时要求解锁</label><label class="setting-check"><input id="protectExportSetting" type="checkbox">导出主机时再次验证</label></div><div id="securityPasswordFields" class="security-password-grid hidden"><label id="currentSecurityField">当前密保<div class="password-input"><input id="currentSecurityPassword" type="password" autocomplete="current-password"><button class="password-toggle" data-password-target="currentSecurityPassword" type="button" aria-pressed="false">显示</button></div></label><label id="newSecurityField">新密保<div class="password-input"><input id="newSecurityPassword" type="password" autocomplete="new-password" placeholder="8～128 个字符"><button class="password-toggle" data-password-target="newSecurityPassword" type="button" aria-pressed="false">显示</button></div></label><label id="confirmSecurityField">确认新密保<div class="password-input"><input id="confirmSecurityPassword" type="password" autocomplete="new-password"><button class="password-toggle" data-password-target="confirmSecurityPassword" type="button" aria-pressed="false">显示</button></div></label></div><small id="securityHint" class="security-hint">启用任一保护选项后设置密保。</small><div id="securityMessage" class="security-inline-message" role="status" aria-live="polite"></div></article><article class="migration-settings"><div class="security-heading"><h3>数据迁移</h3><span class="security-status">AES-256 加密</span></div><p>换新电脑时一键打包全部主机密码、外部 SSH 私钥、凭证库、AI 配置、节点模式、中转设置与历史备份，跨电脑 1:1 无损还原。</p><div class="migration-actions"><button id="exportMigrationBtn" class="primary" type="button">导出迁移包</button><button id="importMigrationBtn" type="button">导入迁移包</button></div></article><article class="ai-preset-settings"><h3>AI 附加偏好</h3><label><textarea id="aiPresetPrompt" spellcheck="false" placeholder="例如：回复更简洁，优先使用系统软件源"></textarea></label><small>这里只填写附加偏好，内置 AI 运维框架与安全规则始终生效；留空表示不添加偏好。</small></article><footer><button class="primary">保存设置</button></footer></form></section>
 <div id="unlockModal" class="modal hidden"><form id="unlockForm" class="dialog unlock-dialog"><h3>SanTianShell 已锁定</h3><p>请输入软件密保后继续。</p><label for="unlockPassword">软件密保</label><div class="password-input"><input id="unlockPassword" type="password" autocomplete="current-password" required><button class="password-toggle" data-password-target="unlockPassword" type="button" aria-pressed="false">显示</button></div><div id="unlockError" class="unlock-error" role="alert" aria-live="assertive"></div><div class="actions"><button id="unlockSubmit" class="primary">解锁</button></div></form></div>
 <div id="quickCommandModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="quickCommandTitle"><form id="quickCommandForm" class="dialog quick-command-dialog"><h3 id="quickCommandTitle">添加快捷命令</h3><input id="quickCommandId" type="hidden"><input id="quickCommandType" type="hidden" value="single"><label>名称<input id="quickCommandName" maxlength="64" required placeholder="输入快捷命令名称"></label><label id="singleCommandField">命令<textarea id="quickCommandValue" maxlength="65536" spellcheck="false" placeholder="输入要执行的命令"></textarea></label><div id="queueCommandField" class="queue-command-field hidden"><div><b>队列步骤</b><button id="addQueueStep" type="button">＋ 添加步骤</button></div><div id="queueSteps"></div><div class="queue-run-options"><label>单步超时（秒）<input id="queueTimeout" type="number" min="1" max="3600" value="300"></label><label>失败重试<select id="queueRetries"><option value="0">不重试</option><option value="1">1 次</option><option value="2">2 次</option><option value="3">3 次</option></select></label></div><small>按 Enter 新增下一步；每台主机完成当前步骤后再进入下一步，仅明确的非零退出码会按设置重试。</small></div><div class="actions"><button id="deleteQuickCommand" class="danger hidden" type="button">删除</button><button id="cancelQuickCommand" type="button">取消</button><button id="saveQuickCommand" class="primary">保存</button></div></form></div>
 <div id="fileContextMenu" class="file-context-menu hidden"><button data-action="open">打开</button><button data-action="edit">编辑</button><button data-action="download">下载</button><hr><button data-action="newFile">新建文件</button><button data-action="newDir">新建文件夹</button><button data-action="upload">上传</button><hr><button data-action="rename">重命名</button><button data-action="chmod">修改权限</button><button data-action="copyPath">复制路径</button><button data-action="refresh">刷新</button><hr><button data-action="delete" class="danger">删除</button></div>
@@ -438,82 +440,24 @@ function showFileArea(showFiles) {
   $("#presetCommands").classList.toggle("hidden", showFiles);
   if (!showFiles) renderPresetCommands();
 }
+const quickCommandsUI = createQuickCommandsController({
+  state,
+  $,
+  esc,
+  api,
+  toast: (...args) => toast(...args),
+  uiConfirm: (...args) => uiConfirm(...args),
+  replaceSettings: (...args) => replaceSettings(...args),
+  updateQueueRunUI: (...args) => updateQueueRunUI(...args),
+});
 function renderPresetCommands() {
-  const items = state.settings?.quickCommands || [];
-  const render = (target, commands, empty) => {
-    $(target).innerHTML = commands.length
-      ? commands
-        .map(
-          (item) => {
-            const queue = item.type === "queue";
-            const running = queue && state.queueRun?.commandId === item.id;
-            const disabled = queue && state.queueRun ? " disabled" : "";
-            const title = `单击${queue ? "执行队列" : "填入命令输入框"}；右键编辑或删除`;
-            return `<button class="preset-command${running ? " running" : ""}" type="button" data-id="${esc(item.id)}" data-type="${queue ? "queue" : "single"}" title="${title}" aria-busy="${running}"${disabled}>${esc(item.name)}</button>`;
-          },
-        )
-        .join("")
-      : `<div class="host-empty"><b>${empty}</b></div>`;
-  };
-  render("#presetCommandList", items.filter(item => item.type !== "queue"), "暂无快捷命令");
-  render("#queueCommandList", items.filter(item => item.type === "queue"), "暂无队列快捷命令");
-  updateQueueRunUI();
-}
-function setQuickCommandBusy(busy, operation = "") {
-  state.quickCommandBusy = busy;
-  const form = $("#quickCommandForm");
-  form.setAttribute("aria-busy", String(busy));
-  form.querySelectorAll("input, textarea, select, button").forEach((control) => {
-    control.disabled = busy;
-  });
-  $("#saveQuickCommand").textContent = busy && operation === "save" ? "保存中…" : "保存";
-  $("#deleteQuickCommand").textContent = busy && operation === "delete" ? "删除中…" : "删除";
-  if (!busy) updateQueueStepButtons();
-}
-function closeQuickCommandModal() {
-  if (state.quickCommandBusy) return;
-  $("#quickCommandModal").classList.add("hidden");
+  return quickCommandsUI.renderPresetCommands();
 }
 function openQuickCommand(item = {}, type = "single") {
-  if (state.quickCommandBusy) return;
-  const commandType = item.type || type;
-  $("#quickCommandId").value = item.id || "";
-  $("#quickCommandType").value = commandType;
-  $("#quickCommandName").value = item.name || "";
-  $("#quickCommandValue").value = item.command || "";
-  $("#quickCommandTitle").textContent = item.id
-    ? `编辑${commandType === "queue" ? "队列快捷命令" : "快捷命令"}`
-    : `添加${commandType === "queue" ? "队列快捷命令" : "快捷命令"}`;
-  $("#singleCommandField").classList.toggle("hidden", commandType === "queue");
-  $("#queueCommandField").classList.toggle("hidden", commandType !== "queue");
-  $("#deleteQuickCommand").classList.toggle("hidden", !item.id);
-  if (commandType === "queue") {
-    renderQueueSteps((item.command || "").split(/\r?\n/).filter(Boolean));
-    $("#queueTimeout").value = String(item.timeoutSeconds || 300);
-    $("#queueRetries").value = String(Math.min(3, Math.max(0, item.retries || 0)));
-  }
-  setQuickCommandBusy(false);
-  $("#quickCommandModal").classList.remove("hidden");
-  $("#quickCommandName").focus();
+  return quickCommandsUI.openQuickCommand(item, type);
 }
-function queueStepValues() {
-  return [...document.querySelectorAll("#queueSteps input")].map((input) => input.value);
-}
-function updateQueueStepButtons() {
-  const steps = [...document.querySelectorAll("#queueSteps .queue-step")];
-  steps.forEach((step, index) => {
-    step.querySelector('[data-action="up"]').disabled = state.quickCommandBusy || index === 0;
-    step.querySelector('[data-action="down"]').disabled = state.quickCommandBusy || index === steps.length - 1;
-    step.querySelector('[data-action="delete"]').disabled = state.quickCommandBusy;
-  });
-}
-function renderQueueSteps(commands = [""], focusIndex = -1) {
-  const values = commands.length ? commands : [""];
-  $("#queueSteps").innerHTML = values.map((command, index) => `<div class="queue-step" data-index="${index}"><b>${index + 1}</b><input value="${esc(command)}" maxlength="4096" aria-label="第 ${index + 1} 条队列命令" placeholder="输入第 ${index + 1} 条命令"><span class="queue-step-actions"><button type="button" data-action="up" title="上移步骤" aria-label="上移第 ${index + 1} 步">↑</button><button type="button" data-action="down" title="下移步骤" aria-label="下移第 ${index + 1} 步">↓</button><button type="button" data-action="delete" title="删除步骤" aria-label="删除第 ${index + 1} 步">×</button></span></div>`).join("");
-  updateQueueStepButtons();
-  if (focusIndex >= 0) {
-    requestAnimationFrame(() => $("#queueSteps").querySelectorAll("input")[focusIndex]?.focus());
-  }
+function closeQuickCommandModal() {
+  return quickCommandsUI.closeQuickCommandModal();
 }
 const cleanTerminal = (text) =>
   String(text)
@@ -1936,161 +1880,24 @@ function availableSSHHosts() {
       String(host.protocol || "ssh").toLowerCase() === "ssh",
   );
 }
-function portForwardKindText(kind) {
-  return {
-    local: "本地",
-    remote: "远程",
-    dynamic: "动态 SOCKS",
-  }[String(kind || "").toLowerCase()] || kind || "转发";
-}
-function setPortForwardStatus(message = "", bad = false) {
-  const status = $("#portForwardStatus");
-  status.textContent = message;
-  status.classList.toggle("bad", bad && Boolean(message));
-}
+const portForwardUI = createPortForwardController({
+  state,
+  $,
+  esc,
+  api,
+  toast: (...args) => toast(...args),
+  uiConfirm: (...args) => uiConfirm(...args),
+  availableSSHHosts: () => availableSSHHosts(),
+  hostDisplayName: (id) => hostDisplayName(id),
+});
 function renderPortForwards() {
-  const items = Array.isArray(state.portForwards) ? state.portForwards : [];
-  $("#portForwardList").innerHTML = items.length
-    ? items.map((item) => {
-        const target = item.targetAddress ? ` → ${item.targetAddress}` : "";
-        const error = item.lastError
-          ? `<small class="bad" title="${esc(item.lastError)}">${esc(item.lastError)}</small>`
-          : `<small>${esc(item.state || "运行中")}</small>`;
-        return `<article class="port-forward-item"><div><b>${esc(portForwardKindText(item.kind))} · ${esc(hostDisplayName(item.hostId))}</b><span title="${esc((item.listenAddress || "") + target)}">${esc(item.listenAddress || "等待监听")}${esc(target)}</span>${error}</div><button class="stopPortForward" type="button" data-forward-id="${esc(item.id)}">停止</button></article>`;
-      }).join("")
-    : '<div class="port-forward-empty">暂无运行中的转发</div>';
+  return portForwardUI.renderPortForwards();
 }
-async function refreshPortForwards(showError = true) {
-  const button = $("#refreshPortForwards");
-  const request = ++state.portForwardRequest;
-  button.disabled = true;
-  button.textContent = "刷新中";
-  try {
-    const items = (await api().ListPortForwards()) || [];
-    if (request !== state.portForwardRequest) return false;
-    state.portForwards = items;
-    renderPortForwards();
-    return true;
-  } catch (error) {
-    if (request !== state.portForwardRequest) return false;
-    setPortForwardStatus(`读取失败：${String(error)}`, true);
-    if (showError) toast(`读取端口转发失败：${String(error)}`, true);
-    return false;
-  } finally {
-    if (request === state.portForwardRequest) {
-      button.disabled = false;
-      button.textContent = "刷新";
-    }
-  }
+function refreshPortForwards(showError = true) {
+  return portForwardUI.refreshPortForwards(showError);
 }
-function updatePortForwardFields() {
-  const kind = $("#portForwardKind").value;
-  const dynamic = kind === "dynamic";
-  document.querySelectorAll(".port-forward-target").forEach((label) =>
-    label.classList.toggle("hidden", dynamic),
-  );
-  $("#portForwardTargetHost").disabled = dynamic;
-  $("#portForwardTargetPort").disabled = dynamic;
-  $("#portForwardHint").textContent = {
-    local: "本机监听后，经 SSH 访问远端目标。",
-    remote: "服务器监听后，经 SSH 访问本机目标。",
-    dynamic: "在监听地址创建 SOCKS5 代理，经所选 SSH 主机访问网络。",
-  }[kind];
-}
-function isLoopbackListenHost(value) {
-  const host = String(value || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
-  return host === "localhost" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host);
-}
-async function openPortForwardDialog() {
-  const hosts = availableSSHHosts();
-  if (!hosts.length) return toast("请先添加可用的 SSH 主机", true);
-  $("#portForwardHost").innerHTML = hosts.map((host) =>
-    `<option value="${esc(host.id)}">${esc(host.name || host.address)} · ${esc(host.address)}</option>`,
-  ).join("");
-  $("#portForwardHost").value = hosts.some((host) => host.id === state.selected)
-    ? state.selected
-    : hosts[0].id;
-  $("#portForwardKind").value = "local";
-  $("#portForwardListenHost").value = "127.0.0.1";
-  $("#portForwardListenPort").value = "0";
-  $("#portForwardTargetHost").value = "127.0.0.1";
-  $("#portForwardTargetPort").value = "0";
-  updatePortForwardFields();
-  setPortForwardStatus("正在读取转发列表…");
-  $("#portForwardModal").classList.remove("hidden");
-  $("#portForwardHost").focus();
-  if (await refreshPortForwards(false)) setPortForwardStatus();
-}
-async function startPortForward() {
-  const kind = $("#portForwardKind").value;
-  const listenHost = $("#portForwardListenHost").value.trim() || "127.0.0.1";
-  const listenPort = Number($("#portForwardListenPort").value);
-  const targetHost = $("#portForwardTargetHost").value.trim();
-  const targetPort = Number($("#portForwardTargetPort").value);
-  if (!Number.isInteger(listenPort) || listenPort < 0 || listenPort > 65535) {
-    return setPortForwardStatus("监听端口必须在 0 到 65535 之间", true);
-  }
-  if (
-    kind !== "dynamic" &&
-    (!targetHost || !Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535)
-  ) {
-    return setPortForwardStatus("本地/远程转发需要有效目标地址和端口", true);
-  }
-  let allowExternal = false;
-  if (!isLoopbackListenHost(listenHost)) {
-    allowExternal = await uiConfirm(
-      `监听地址 ${listenHost}:${listenPort} 可能被其他设备访问。仅在确认防火墙和访问控制安全时继续。`,
-      "确认外部监听",
-    );
-    if (!allowExternal) return;
-  }
-  const button = $("#startPortForward");
-  button.disabled = true;
-  button.textContent = "启动中…";
-  setPortForwardStatus("正在建立 SSH 转发…");
-  try {
-    const item = await api().StartPortForward({
-      hostId: $("#portForwardHost").value,
-      kind,
-      listenHost,
-      listenPort,
-      targetHost: kind === "dynamic" ? "" : targetHost,
-      targetPort: kind === "dynamic" ? 0 : targetPort,
-      allowExternal,
-      connectTimeoutSeconds: 0,
-      handshakeTimeoutSeconds: 0,
-    });
-    setPortForwardStatus(`已启动：${item.listenAddress || "等待监听"}`);
-    await refreshPortForwards(false);
-    toast("端口转发已启动");
-  } catch (error) {
-    setPortForwardStatus(`启动失败：${String(error)}`, true);
-    toast(`端口转发启动失败：${String(error)}`, true);
-  } finally {
-    button.disabled = false;
-    button.textContent = "启动转发";
-  }
-}
-async function stopPortForward(button) {
-  const id = button.dataset.forwardId;
-  if (!id) return;
-  const item = state.portForwards.find((forward) => forward.id === id);
-  if (!(await uiConfirm(
-    `确认停止${item ? ` ${portForwardKindText(item.kind)} · ${item.listenAddress}` : "该"}端口转发？`,
-    "停止端口转发",
-  ))) return;
-  button.disabled = true;
-  button.textContent = "停止中";
-  try {
-    await api().StopPortForward(id);
-    setPortForwardStatus("转发已停止");
-    await refreshPortForwards(false);
-  } catch (error) {
-    button.disabled = false;
-    button.textContent = "停止";
-    setPortForwardStatus(`停止失败：${String(error)}`, true);
-    toast(`停止端口转发失败：${String(error)}`, true);
-  }
+function openPortForwardDialog() {
+  return portForwardUI.openPortForwardDialog();
 }
 async function runQueueStepForTargets(command, targets, step, run) {
   const runTarget = async ({ id, epoch }) => {
@@ -7375,110 +7182,7 @@ $("#presetCommands").oncontextmenu = (e) => {
   e.preventDefault();
   openQuickCommand(item);
 };
-$("#cancelQuickCommand").onclick = closeQuickCommandModal;
-$("#quickCommandModal").onkeydown = (event) => {
-  if (event.key !== "Escape" || state.quickCommandBusy) return;
-  event.preventDefault();
-  closeQuickCommandModal();
-};
-$("#deleteQuickCommand").onclick = async () => {
-  if (state.quickCommandBusy) return;
-  const id = $("#quickCommandId").value;
-  const item = (state.settings.quickCommands || []).find((command) => command.id === id);
-  if (!item) return;
-  const label = item.type === "queue" ? "队列快捷命令" : "快捷命令";
-  if (!(await uiConfirm(`确认删除${label}“${item.name}”？`, `删除${label}`))) return;
-  setQuickCommandBusy(true, "delete");
-  try {
-    replaceSettings(await api().DeleteQuickCommand(id));
-    $("#quickCommandModal").classList.add("hidden");
-    renderPresetCommands();
-    toast(`${label}已删除`);
-  } catch (error) {
-    toast(String(error), true);
-  } finally {
-    setQuickCommandBusy(false);
-  }
-};
-$("#stopQueue").onclick = async () => {
-  const run = state.queueRun;
-  if (!run || run.cancelled) return;
-  run.cancelled = true;
-  updateQueueRunUI();
-  try {
-    await api().StopQueue(run.id);
-  } catch (error) {
-    toast(`停止队列失败：${String(error)}`, true);
-  }
-};
-$("#addQueueStep").onclick = () => {
-  const values = queueStepValues();
-  values.push("");
-  renderQueueSteps(values, values.length - 1);
-};
-$("#queueSteps").onclick = (event) => {
-  const button = event.target.closest("button[data-action]");
-  const step = button?.closest(".queue-step");
-  if (!button || !step) return;
-  const values = queueStepValues();
-  const index = Number(step.dataset.index);
-  let focusIndex = index;
-  switch (button.dataset.action) {
-    case "up":
-      if (index <= 0) return;
-      [values[index - 1], values[index]] = [values[index], values[index - 1]];
-      focusIndex = index - 1;
-      break;
-    case "down":
-      if (index >= values.length - 1) return;
-      [values[index + 1], values[index]] = [values[index], values[index + 1]];
-      focusIndex = index + 1;
-      break;
-    case "delete":
-      values.splice(index, 1);
-      if (!values.length) values.push("");
-      focusIndex = Math.min(index, values.length - 1);
-      break;
-    default:
-      return;
-  }
-  renderQueueSteps(values, focusIndex);
-};
-$("#queueSteps").onkeydown = (event) => {
-  if (event.key !== "Enter" || event.isComposing || !event.target.matches("input")) return;
-  event.preventDefault();
-  const values = queueStepValues();
-  const index = Number(event.target.closest(".queue-step").dataset.index);
-  values.splice(index + 1, 0, "");
-  renderQueueSteps(values, index + 1);
-};
-$("#quickCommandForm").onsubmit = async (e) => {
-  e.preventDefault();
-  if (state.quickCommandBusy) return;
-  setQuickCommandBusy(true, "save");
-  try {
-    const editing = Boolean($("#quickCommandId").value);
-    const queue = $("#quickCommandType").value === "queue";
-    const label = queue ? "队列快捷命令" : "快捷命令";
-    const command = queue ? queueStepValues().map(value => value.trim()).filter(Boolean).join("\n") : $("#quickCommandValue").value.trim();
-    if (!command) throw new Error("请至少填写一条命令");
-    replaceSettings(await api().SaveQuickCommand({
-      id: $("#quickCommandId").value,
-      name: $("#quickCommandName").value.trim(),
-      command,
-      type: $("#quickCommandType").value,
-      timeoutSeconds: queue ? Number($("#queueTimeout").value) || 300 : 0,
-      retries: queue ? Number($("#queueRetries").value) || 0 : 0,
-    }));
-    $("#quickCommandModal").classList.add("hidden");
-    renderPresetCommands();
-    toast(editing ? `${label}已更新` : `${label}已保存`);
-  } catch (x) {
-    toast(String(x), true);
-  } finally {
-    setQuickCommandBusy(false);
-  }
-};
+quickCommandsUI.wireQuickCommandEditorEvents();
 $("#windowMin").onclick = () => window.runtime?.WindowMinimise?.();
 $("#windowMax").onclick = () => window.runtime?.WindowToggleMaximise?.();
 $("#windowClose").onclick = () => window.runtime?.Quit?.();
@@ -7615,24 +7319,7 @@ $("#splitTerminalModal").onclick = (event) => {
     $("#splitTerminalModal").classList.add("hidden");
   }
 };
-$("#portForwardBtn").onclick = openPortForwardDialog;
-$("#closePortForward").onclick = () =>
-  $("#portForwardModal").classList.add("hidden");
-$("#portForwardKind").onchange = updatePortForwardFields;
-$("#refreshPortForwards").onclick = () => refreshPortForwards();
-$("#portForwardForm").onsubmit = (event) => {
-  event.preventDefault();
-  startPortForward();
-};
-$("#portForwardList").onclick = (event) => {
-  const button = event.target.closest(".stopPortForward");
-  if (button) stopPortForward(button);
-};
-$("#portForwardModal").onclick = (event) => {
-  if (event.target === $("#portForwardModal")) {
-    $("#portForwardModal").classList.add("hidden");
-  }
-};
+portForwardUI.wirePortForwardEvents();
 function applicationShortcutBlocked(event) {
   if (document.querySelector(".modal:not(.hidden)")) return true;
   const target = event.target;

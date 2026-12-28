@@ -677,3 +677,86 @@ test("全局设置提供全量数据迁移导出与导入入口及 AES-256 迁�
   assert.doesNotMatch(curLayout, /\.security-settings,\s*\.ai-preset-settings\s*\{\s*grid-column:\s*1\s*\/\s*-1/);
   assert.match(curLayout, /\.migration-settings\s*\{\s*display:\s*flex;\s*flex-direction:\s*column;/);
 });
+
+test("单一版本源 version.json、双 WebView 按需懒加载与顶层 Portal 更多操作菜单不遮挡", () => {
+  const versionJson = JSON.parse(readFileSync(fileURLToPath(new URL("../../version.json", import.meta.url)), "utf8"));
+  assert.match(String(versionJson.version || ""), /^\d+\.\d+\.\d+$/);
+
+  const nodeMain = readFileSync(fileURLToPath(new URL("../src/node-mode/main.js", import.meta.url)), "utf8");
+  const nodeHtml = readFileSync(fileURLToPath(new URL("../src/node-mode/index.html", import.meta.url)), "utf8");
+  const nodeCss = readFileSync(fileURLToPath(new URL("../src/node-mode/style.css", import.meta.url)), "utf8");
+
+  // 1) shellActionHost 启动不抢跑全量 GetOverview / loadNodes
+  assert.match(nodeMain, /async function startApp\(\)[\s\S]*if \(!shellActionHost\) \{[\s\S]*await loadOverview\(\);/);
+  assert.match(nodeMain, /async function refreshNodeMode\([\s\S]*if \(shellActionHost && !state\.overview && !force\) return;/);
+
+  // 2) 节点行操作列收敛为 4 项（复制/详情/删除/更多），顶层 Portal 菜单挂载于 body 且贴底自动上翻
+  assert.match(nodeHtml, /<div id="nodeRowMoreMenu" class="node-more-portal hidden" role="menu"><\/div>/);
+  assert.match(nodeCss, /\.node-more-portal\s*\{[\s\S]*position:\s*fixed;[\s\S]*z-index:\s*48;/);
+
+  const startFn = nodeMain.indexOf("let activeNodeMoreKey = \"\";");
+  const endFn = nodeMain.indexOf("function wireNodeTable()");
+  assert.notEqual(startFn, -1);
+  assert.notEqual(endFn, -1);
+  const snippet = nodeMain.slice(startFn, endFn);
+
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...c) => c.forEach((x) => set.add(x)),
+      remove: (...c) => c.forEach((x) => set.delete(x)),
+      contains: (c) => set.has(c),
+    };
+  };
+
+  const menuEl = {
+    innerHTML: "",
+    offsetWidth: 150,
+    offsetHeight: 150,
+    style: {},
+    classList: makeClassList(["hidden"]),
+  };
+  const triggerBtn = {
+    attrs: {},
+    classList: makeClassList([]),
+    setAttribute(k, v) { this.attrs[k] = v; },
+    getBoundingClientRect: () => ({ left: 820, right: 880, top: 520, bottom: 548 }),
+  };
+  const triggered = [];
+
+  const ctx = vm.runInNewContext(
+    `(() => { ${snippet}\nreturn { openNodeMoreMenu, closeNodeMoreMenu, runNodeRowAction }; })()`,
+    {
+      el: (id) => (id === "nodeRowMoreMenu" ? menuEl : null),
+      document: { querySelectorAll: () => (triggerBtn.classList.contains("active") ? [triggerBtn] : []) },
+      window: { innerWidth: 1024, innerHeight: 600 },
+      state: { exportingNodeDocs: new Set() },
+      escapeHtml: (s) => String(s ?? ""),
+      findNodeByKey: (k) => (k === "hk1::a.json" ? { vpsAlias: "hk1", fileName: "a.json", tag: "G1-01" } : null),
+      groupFromNode: () => "G1",
+      showToast: (m) => triggered.push(["toast", m]),
+      showNodeDetail: (k) => triggered.push(["detail", k]),
+      copyNodeLink: (k) => triggered.push(["copy", k]),
+      deleteNode: (a, f) => triggered.push(["delete", a, f]),
+      deleteNodeGroup: (a, g) => triggered.push(["delete-group", a, g]),
+      copyGroupLinks: (a, g) => triggered.push(["copy-group", a, g]),
+      downloadGroup: (a, g) => triggered.push(["download-group", a, g]),
+      downloadNodeDoc: (k) => triggered.push(["doc", k]),
+      showNodeQR: (k) => triggered.push(["qr", k]),
+    },
+  );
+
+  // 触发器靠近视口底部（bottom=548, innerHeight=600, menuHeight=150）应自动向上翻转，零遮挡
+  ctx.openNodeMoreMenu(triggerBtn, "hk1::a.json");
+  assert.equal(menuEl.classList.contains("hidden"), false);
+  assert.equal(parseInt(menuEl.style.top, 10) < 520, true);
+  assert.match(menuEl.innerHTML, /data-action="copy-group"/);
+  assert.match(menuEl.innerHTML, /data-action="delete-group"/);
+
+  ctx.runNodeRowAction("copy-group", "hk1::a.json");
+  assert.deepEqual(triggered[0], ["copy-group", "hk1", "G1"]);
+
+  ctx.closeNodeMoreMenu();
+  assert.equal(menuEl.classList.contains("hidden"), true);
+  assert.equal(triggerBtn.classList.contains("active"), false);
+});

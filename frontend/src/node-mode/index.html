@@ -149,7 +149,7 @@
           <div class="detect-card">
             <h2>检测位置与目标</h2>
             <div class="target-options" id="proxyTargetOptions"></div>
-            <div class="muted">选择 VPS 时，检测连接将从该 VPS 发起；需要服务器允许 SSH 端口转发。</div>
+            <div class="muted">选择 VPS 时从该服务器发起检测（需开启 SSH 端口转发）。</div>
             <div class="proxy-target-url-row">
               <label for="proxyTargetPreset"><strong>检测目标：</strong></label>
               <select id="proxyTargetPreset" class="proxy-target-select">
@@ -166,7 +166,7 @@
             <h2>节点列表</h2>
             <textarea id="proxyNodes" rows="9" placeholder="每行一个节点，例如：&#10;ip:port:user:pass&#10;vmess://...&#10;vless://...&#10;trojan://..."></textarea>
             <div class="proxy-action-row">
-              <div class="muted">支持 SOCKS5、HTTP、Trojan（TLS与协议握手）、VLESS Reality/TLS（SNI握手）、VMess、AnyTLS 等。</div>
+              <div class="muted">支持 SOCKS5、HTTP、Trojan、VLESS Reality/TLS、VMess、AnyTLS。</div>
               <div class="detect-actions">
                 <span class="muted">并发</span>
                 <input id="proxyConcurrency" type="number" value="5" min="1" max="50" />
@@ -1111,6 +1111,7 @@
       </div>
     </div>
   </div>
+  <div id="nodeRowMoreMenu" class="node-more-portal hidden" role="menu"></div>
   <script type="module" src="./main.js"></script>
 </body>
 </html>

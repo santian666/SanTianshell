@@ -29,37 +29,6 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-type AutoDeleteSettings struct {
-	Enabled     bool   `json:"enabled"`
-	FailureDays int    `json:"failure_days"`
-	CheckTime   string `json:"check_time"`
-	Timezone    string `json:"timezone"`
-	Concurrency int    `json:"concurrency"`
-}
-
-type HealthStatus struct {
-	ID            int    `json:"id"`
-	VPSAlias      string `json:"vps_alias"`
-	VPSIP         string `json:"vps_ip"`
-	NodeGroup     string `json:"node_group"`
-	NodeTag       string `json:"node_tag"`
-	Filename      string `json:"filename"`
-	InboundPort   int    `json:"inbound_port"`
-	FailCount     int    `json:"fail_count"`
-	LastStatus    string `json:"last_status"`
-	LastMessage   string `json:"last_message"`
-	LastCheckedAt string `json:"last_checked_at"`
-}
-
-type AutoDeleteRunResult struct {
-	Success bool           `json:"success"`
-	Message string         `json:"message"`
-	Total   int            `json:"total"`
-	Failed  int            `json:"failed"`
-	Deleted int            `json:"deleted"`
-	Items   []HealthStatus `json:"items"`
-}
-
 type NodeConnectionRecord struct {
 	ID            int    `json:"id"`
 	IP            string `json:"ip"`
@@ -79,16 +48,6 @@ type ImportResult struct {
 	Imported int      `json:"imported"`
 	Skipped  int      `json:"skipped"`
 	Errors   []string `json:"errors"`
-}
-
-type RuleGroup struct {
-	ID          int      `json:"id"`
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Rules       []string `json:"rules"`
-	Builtin     bool     `json:"builtin"`
-	CreatedAt   string   `json:"created_at"`
-	UpdatedAt   string   `json:"updated_at"`
 }
 
 type ProxyDetectRequest struct {
@@ -172,358 +131,6 @@ func unprotectDBSecret(stored string) string {
 	return string(plain)
 }
 
-func (s *Service) GetAutoDeleteSettings() (AutoDeleteSettings, error) {
-	db, release, err := s.acquireDB()
-	if err != nil {
-		return AutoDeleteSettings{}, err
-	}
-	defer release()
-	settings := defaultAutoDeleteSettings()
-	var data string
-	err = db.QueryRow(`select value from app_settings where key='auto_delete'`).Scan(&data)
-	if errors.Is(err, sql.ErrNoRows) {
-		return settings, nil
-	}
-	if err != nil {
-		return AutoDeleteSettings{}, err
-	}
-	_ = json.Unmarshal([]byte(data), &settings)
-	normalizeAutoDeleteSettings(&settings)
-	return settings, nil
-}
-
-func (s *Service) SaveAutoDeleteSettings(settings AutoDeleteSettings) (AutoDeleteSettings, error) {
-	normalizeAutoDeleteSettings(&settings)
-	db, release, err := s.acquireDB()
-	if err != nil {
-		return settings, err
-	}
-	defer release()
-	data, _ := json.Marshal(settings)
-	_, err = db.Exec(`insert into app_settings(key,value,updated_at) values('auto_delete',?,?)
-		on conflict(key) do update set value=excluded.value,updated_at=excluded.updated_at`, string(data), nowText())
-	return settings, err
-}
-
-func (s *Service) RunAutoDeleteCheck(vpsAlias string) (AutoDeleteRunResult, error) {
-	return s.runAutoDeleteCheck(vpsAlias, false)
-}
-
-func (s *Service) runAutoDeleteCheck(vpsAlias string, scheduled bool) (AutoDeleteRunResult, error) {
-	if !s.autoDeleteRunMu.TryLock() {
-		return AutoDeleteRunResult{Success: false, Message: "自动删除任务正在运行"}, nil
-	}
-	defer s.autoDeleteRunMu.Unlock()
-
-	settings, err := s.GetAutoDeleteSettings()
-	if err != nil {
-		return AutoDeleteRunResult{}, err
-	}
-	if scheduled && !settings.Enabled {
-		return AutoDeleteRunResult{Success: true, Message: "自动删除未启用"}, nil
-	}
-
-	allNodes, err := s.GetNodes(vpsAlias)
-	if err != nil {
-		return AutoDeleteRunResult{}, err
-	}
-	nodes := make([]NodeSummary, 0, len(allNodes))
-	skippedDirect := 0
-	for _, node := range allNodes {
-		outType := strings.ToLower(strings.TrimSpace(node.Outbound))
-		if (outType == "" || outType == "direct" || outType == "block" || outType == "dns") &&
-			strings.TrimSpace(node.OutboundIP) == "" && node.OutboundPort <= 0 {
-			skippedDirect++
-			continue
-		}
-		nodes = append(nodes, node)
-	}
-	if len(nodes) == 0 {
-		msg := "检测完成：当前无配置落地代理的节点需要检查（直连节点已自动跳过）"
-		if skippedDirect == 0 {
-			msg = "检测完成：当前没有可检测的节点"
-		}
-		return AutoDeleteRunResult{Success: true, Message: msg, Total: 0, Failed: 0, Deleted: 0, Items: []HealthStatus{}}, nil
-	}
-	db, release, err := s.acquireDB()
-	if err != nil {
-		return AutoDeleteRunResult{}, err
-	}
-	defer release()
-	now := nowText()
-	failedItems := []HealthStatus{}
-	deleteByAlias := map[string][]string{}
-	deleted := 0
-	checks := make([]CheckResult, len(nodes))
-	jobs := make(chan int)
-	workerCount := settings.Concurrency
-	if workerCount <= 0 {
-		workerCount = 10
-	}
-	if workerCount > len(nodes) {
-		workerCount = len(nodes)
-	}
-	var checkWG sync.WaitGroup
-	for i := 0; i < workerCount; i++ {
-		checkWG.Add(1)
-		go func() {
-			defer checkWG.Done()
-			for index := range jobs {
-				node := nodes[index]
-				checks[index] = s.checkNodeOutboundHealth(node)
-			}
-		}()
-	}
-	for index := range nodes {
-		jobs <- index
-	}
-	close(jobs)
-	checkWG.Wait()
-	tx, txErr := db.Begin()
-	if txErr != nil {
-		return AutoDeleteRunResult{}, txErr
-	}
-	upsertStmt, prepErr := tx.Prepare(`insert into health_status(vps_alias,vps_ip,node_group,node_tag,filename,inbound_port,fail_count,last_status,last_message,last_checked_at)
-			values(?,?,?,?,?,?,?,?,?,?)
-			on conflict(vps_alias,filename) do update set vps_ip=excluded.vps_ip,node_group=excluded.node_group,node_tag=excluded.node_tag,
-			inbound_port=excluded.inbound_port,fail_count=excluded.fail_count,last_status=excluded.last_status,last_message=excluded.last_message,last_checked_at=excluded.last_checked_at`)
-	if prepErr != nil {
-		_ = tx.Rollback()
-		return AutoDeleteRunResult{}, prepErr
-	}
-	for index, node := range nodes {
-		status := "ok"
-		message := "正常"
-		failCount := 0
-		result := checks[index]
-		if node.OutboundIP == "" || node.OutboundPort <= 0 || !result.Success {
-			status = "failed"
-			message = firstNonEmpty(result.Message, "落地地址不可用")
-			failCount = 1
-		}
-		vps, _ := s.getVPS(node.VPSAlias)
-		if status == "failed" {
-			var oldCount int
-			_ = tx.QueryRow(`select coalesce(fail_count,0) from health_status where vps_alias=? and filename=?`, node.VPSAlias, node.FileName).Scan(&oldCount)
-			failCount += oldCount
-		}
-		_, _ = upsertStmt.Exec(
-			node.VPSAlias, vps.Address, groupFromTag(node.Tag), node.Tag, node.FileName, node.ListenPort, failCount, status, message, now)
-		if status == "failed" {
-			item := HealthStatus{VPSAlias: node.VPSAlias, VPSIP: vps.Address, NodeGroup: groupFromTag(node.Tag), NodeTag: node.Tag, Filename: node.FileName, InboundPort: node.ListenPort, FailCount: failCount, LastStatus: status, LastMessage: message, LastCheckedAt: now}
-			failedItems = append(failedItems, item)
-			if !scheduled || failCount >= settings.FailureDays {
-				deleteByAlias[node.VPSAlias] = append(deleteByAlias[node.VPSAlias], node.FileName)
-			}
-		}
-	}
-	_ = upsertStmt.Close()
-	if err := tx.Commit(); err != nil {
-		return AutoDeleteRunResult{}, err
-	}
-	for alias, filenames := range deleteByAlias {
-		count, err := s.moveNodesToDeletedRecords(alias, filenames)
-		if err != nil {
-			return AutoDeleteRunResult{}, err
-		}
-		deleted += count
-		delTx, delErr := db.Begin()
-		if delErr == nil {
-			for _, filename := range filenames {
-				_, _ = delTx.Exec(`delete from health_status where vps_alias=? and filename=?`, alias, filename)
-			}
-			_ = delTx.Commit()
-		}
-	}
-	skipNote := ""
-	if skippedDirect > 0 {
-		skipNote = fmt.Sprintf("（已跳过直连节点 %d 个）", skippedDirect)
-	}
-	message := fmt.Sprintf("检测完成：检查 %d 个%s，失败 %d 个，转入删除记录 %d 个。本次只修改本地配置，未改动远端服务器", len(nodes), skipNote, len(failedItems), deleted)
-	if scheduled {
-		message = fmt.Sprintf("定时检测完成：检查 %d 个%s，失败 %d 个，转入删除记录 %d 个。本次只修改本地配置，未改动远端服务器", len(nodes), skipNote, len(failedItems), deleted)
-	}
-	return AutoDeleteRunResult{Success: true, Message: message, Total: len(nodes), Failed: len(failedItems), Deleted: deleted, Items: failedItems}, nil
-}
-
-func (s *Service) checkNodeOutboundHealth(node NodeSummary) CheckResult {
-	host := strings.TrimSpace(node.OutboundIP)
-	if host == "" || node.OutboundPort <= 0 {
-		return CheckResult{Success: false, Message: "落地地址或端口为空"}
-	}
-	if !strings.EqualFold(strings.TrimSpace(node.Outbound), "socks") {
-		return s.TestTCP(host, node.OutboundPort)
-	}
-	start := time.Now()
-	addr := net.JoinHostPort(host, strconv.Itoa(node.OutboundPort))
-	conn, err := net.DialTimeout("tcp", addr, 6*time.Second)
-	if err != nil {
-		return CheckResult{Success: false, Message: fmt.Sprintf("TCP 连接失败: %v", err)}
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(6 * time.Second))
-
-	hasAuth := node.OutboundUsername != "" || node.OutboundPassword != ""
-	var greeting []byte
-	if hasAuth {
-		greeting = []byte{0x05, 0x02, 0x00, 0x02}
-	} else {
-		greeting = []byte{0x05, 0x01, 0x00}
-	}
-	if _, err := conn.Write(greeting); err != nil {
-		return CheckResult{Success: false, Message: fmt.Sprintf("SOCKS5 握手发送失败: %v", err)}
-	}
-	methodResp := make([]byte, 2)
-	if _, err := io.ReadFull(conn, methodResp); err != nil {
-		return CheckResult{Success: false, Message: fmt.Sprintf("SOCKS5 握手无响应: %v", err)}
-	}
-	if methodResp[0] != 0x05 || methodResp[1] == 0xFF {
-		return CheckResult{Success: false, Message: "SOCKS5 握手被拒绝"}
-	}
-	if methodResp[1] == 0x02 {
-		uBytes := []byte(node.OutboundUsername)
-		pBytes := []byte(node.OutboundPassword)
-		if len(uBytes) > 255 || len(pBytes) > 255 {
-			return CheckResult{Success: false, Message: "SOCKS5 账号或密码长度超限"}
-		}
-		authReq := make([]byte, 0, 3+len(uBytes)+len(pBytes))
-		authReq = append(authReq, 0x01, byte(len(uBytes)))
-		authReq = append(authReq, uBytes...)
-		authReq = append(authReq, byte(len(pBytes)))
-		authReq = append(authReq, pBytes...)
-		if _, err := conn.Write(authReq); err != nil {
-			return CheckResult{Success: false, Message: fmt.Sprintf("SOCKS5 认证发送失败: %v", err)}
-		}
-		authResp := make([]byte, 2)
-		if _, err := io.ReadFull(conn, authResp); err != nil {
-			return CheckResult{Success: false, Message: fmt.Sprintf("SOCKS5 认证无响应: %v", err)}
-		}
-		if authResp[1] != 0x00 {
-			return CheckResult{Success: false, Message: "SOCKS5 账号密码认证失败"}
-		}
-	}
-	return CheckResult{Success: true, Message: "SOCKS5 正常", Latency: time.Since(start).Milliseconds()}
-}
-
-func (s *Service) moveNodesToDeletedRecords(alias string, filenames []string) (int, error) {
-	unlock := s.lockNodeConfigAliases(alias)
-	defer unlock()
-	configs, err := s.loadNodeConfigMap(alias)
-	if err != nil {
-		return 0, err
-	}
-	deleted := 0
-	for _, filename := range filenames {
-		config, ok := configs[filename]
-		if !ok {
-			continue
-		}
-		if err := s.createDeletedRecord(alias, filename, config); err != nil {
-			return deleted, err
-		}
-		delete(configs, filename)
-		deleted++
-	}
-	if deleted == 0 {
-		return 0, nil
-	}
-	return deleted, s.saveNodeConfigMap(alias, configs)
-}
-
-func (s *Service) StartAutoDeleteScheduler(ctx context.Context) {
-	s.autoDeleteSchedulerOnce.Do(func() {
-		go s.autoDeleteScheduler(ctx)
-	})
-}
-
-func (s *Service) autoDeleteScheduler(ctx context.Context) {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	check := func() {
-		settings, err := s.GetAutoDeleteSettings()
-		if err != nil || !settings.Enabled {
-			return
-		}
-		loc, err := time.LoadLocation(settings.Timezone)
-		if err != nil {
-			loc = time.Local
-		}
-		now := time.Now().In(loc)
-		checkTime, err := time.Parse("15:04", settings.CheckTime)
-		if err != nil {
-			return
-		}
-		if now.Hour() != checkTime.Hour() || now.Minute() != checkTime.Minute() {
-			return
-		}
-		dateKey := now.Format("2006-01-02")
-		s.autoDeleteSchedulerMu.Lock()
-		if s.lastAutoDeleteDate == dateKey {
-			s.autoDeleteSchedulerMu.Unlock()
-			return
-		}
-		s.lastAutoDeleteDate = dateKey
-		s.autoDeleteSchedulerMu.Unlock()
-		_, _ = s.runAutoDeleteCheck("", true)
-	}
-	select {
-	case <-ctx.Done():
-		return
-	default:
-	}
-	check()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			check()
-		}
-	}
-}
-
-func (s *Service) GetHealthStatus() ([]HealthStatus, error) {
-	db, release, err := s.acquireDB()
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	rows, err := db.Query(`select id,coalesce(vps_alias,''),coalesce(vps_ip,''),coalesce(node_group,''),coalesce(node_tag,''),coalesce(filename,''),coalesce(inbound_port,0),coalesce(fail_count,0),coalesce(last_status,''),coalesce(last_message,''),coalesce(last_checked_at,'') from health_status order by last_checked_at desc,id desc limit 1000`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []HealthStatus{}
-	for rows.Next() {
-		var item HealthStatus
-		if err := rows.Scan(&item.ID, &item.VPSAlias, &item.VPSIP, &item.NodeGroup, &item.NodeTag, &item.Filename, &item.InboundPort, &item.FailCount, &item.LastStatus, &item.LastMessage, &item.LastCheckedAt); err != nil {
-			return nil, err
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-func (s *Service) ClearHealthStatus(confirmText string) (int, error) {
-	if strings.TrimSpace(confirmText) != "确认清空" {
-		return 0, errors.New("请输入：确认清空")
-	}
-	db, release, err := s.acquireDB()
-	if err != nil {
-		return 0, err
-	}
-	defer release()
-	result, err := db.Exec(`delete from health_status`)
-	if err != nil {
-		return 0, err
-	}
-	n, _ := result.RowsAffected()
-	return int(n), nil
-}
-
 func (s *Service) DeleteDeletedRecords(ids []int, confirmText string) (OperationResult, error) {
 	if strings.TrimSpace(confirmText) != "确认删除" {
 		return OperationResult{Success: false, Message: "请输入：确认删除"}, nil
@@ -551,6 +158,7 @@ func (s *Service) DeleteDeletedRecords(ids []int, confirmText string) (Operation
 	if err := tx.Commit(); err != nil {
 		return OperationResult{Success: false, Message: "永久删除记录失败"}, err
 	}
+	s.invalidateDeletedRecordsCache()
 	return OperationResult{Success: true, Message: "删除记录已永久删除", Count: len(deleted), Items: deleted}, nil
 }
 
@@ -625,6 +233,11 @@ func (s *Service) SearchNodeConnections(keyword string, limit int) ([]NodeConnec
 	return s.queryNodeConnections(keyword, limit)
 }
 
+func escapeSQLiteLike(value string) string {
+	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return replacer.Replace(value)
+}
+
 func (s *Service) queryNodeConnections(keyword string, limit int) ([]NodeConnectionRecord, error) {
 	if limit <= 0 {
 		limit = 200
@@ -635,39 +248,74 @@ func (s *Service) queryNodeConnections(keyword string, limit int) ([]NodeConnect
 	}
 	defer release()
 	kw := strings.ToLower(strings.TrimSpace(keyword))
-	var rows *sql.Rows
-	if kw == "" {
-		rows, err = db.Query(`select id,ip,port,coalesce(username,''),coalesce(password,''),coalesce(renewal_date,''),coalesce(remark,''),coalesce(country,''),coalesce(connection_str,''),coalesce(created_at,'') from node_connection_records order by id desc limit ?`, limit)
-	} else {
-		rows, err = db.Query(`select id,ip,port,coalesce(username,''),coalesce(password,''),coalesce(renewal_date,''),coalesce(remark,''),coalesce(country,''),coalesce(connection_str,''),coalesce(created_at,'') from node_connection_records order by id desc`)
+	const selectCols = `select id,ip,port,coalesce(username,''),coalesce(password,''),coalesce(renewal_date,''),coalesce(remark,''),coalesce(country,''),coalesce(connection_str,''),coalesce(created_at,'') from node_connection_records`
+	const plainWhere = `lower(ip) like ? escape '\' or cast(port as text) like ? escape '\' or lower(coalesce(username,'')) like ? escape '\' or lower(coalesce(country,'')) like ? escape '\' or lower(coalesce(remark,'')) like ? escape '\'`
+
+	scanRows := func(rows *sql.Rows, filterEncrypted bool, maxItems int) ([]NodeConnectionRecord, error) {
+		defer rows.Close()
+		out := []NodeConnectionRecord{}
+		for rows.Next() {
+			var item NodeConnectionRecord
+			if err := rows.Scan(&item.ID, &item.IP, &item.Port, &item.Username, &item.Password, &item.RenewalDate, &item.Remark, &item.Country, &item.ConnectionStr, &item.CreatedAt); err != nil {
+				return nil, err
+			}
+			item.Password = unprotectDBSecret(item.Password)
+			item.ConnectionStr = unprotectDBSecret(item.ConnectionStr)
+			if filterEncrypted {
+				if !strings.Contains(strings.ToLower(item.Password), kw) &&
+					!strings.Contains(strings.ToLower(item.ConnectionStr), kw) {
+					continue
+				}
+			}
+			out = append(out, item)
+			if len(out) >= maxItems {
+				break
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return out, nil
 	}
+
+	if kw == "" {
+		rows, err := db.Query(selectCols+` order by id desc limit ?`, limit)
+		if err != nil {
+			return nil, err
+		}
+		return scanRows(rows, false, limit)
+	}
+
+	likePattern := "%" + escapeSQLiteLike(kw) + "%"
+	rows, err := db.Query(
+		selectCols+` where `+plainWhere+` order by id desc limit ?`,
+		likePattern, likePattern, likePattern, likePattern, likePattern, limit,
+	)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	items := []NodeConnectionRecord{}
-	for rows.Next() {
-		var item NodeConnectionRecord
-		if err := rows.Scan(&item.ID, &item.IP, &item.Port, &item.Username, &item.Password, &item.RenewalDate, &item.Remark, &item.Country, &item.ConnectionStr, &item.CreatedAt); err != nil {
-			return nil, err
-		}
-		item.Password = unprotectDBSecret(item.Password)
-		item.ConnectionStr = unprotectDBSecret(item.ConnectionStr)
-		if kw != "" {
-			if !strings.Contains(strings.ToLower(item.IP), kw) &&
-				!strings.Contains(strings.ToLower(item.Country), kw) &&
-				!strings.Contains(strings.ToLower(item.Remark), kw) &&
-				!strings.Contains(strings.ToLower(item.ConnectionStr), kw) {
-				continue
-			}
-		}
-		items = append(items, item)
-		if len(items) >= limit {
-			break
-		}
+	items, err := scanRows(rows, false, limit)
+	if err != nil || len(items) >= limit {
+		return items, err
 	}
-	if err := rows.Err(); err != nil {
+
+	fallbackRows, err := db.Query(
+		selectCols+` where not (`+plainWhere+`) order by id desc`,
+		likePattern, likePattern, likePattern, likePattern, likePattern,
+	)
+	if err != nil {
 		return nil, err
+	}
+	extra, err := scanRows(fallbackRows, true, limit-len(items))
+	if err != nil || len(extra) == 0 {
+		return items, err
+	}
+	items = append(items, extra...)
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].ID > items[j].ID
+	})
+	if len(items) > limit {
+		items = items[:limit]
 	}
 	return items, nil
 }
@@ -712,103 +360,6 @@ func (s *Service) ExportNodeConnections(keyword string) (string, error) {
 	}
 	w.Flush()
 	return b.String(), w.Error()
-}
-
-func (s *Service) GetRuleGroups() ([]RuleGroup, error) {
-	db, release, err := s.acquireDB()
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	rows, err := db.Query(`select id,name,coalesce(description,''),coalesce(rules,'[]'),coalesce(builtin,0),coalesce(created_at,''),coalesce(updated_at,'') from route_rule_groups order by builtin desc,name asc`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []RuleGroup{}
-	for rows.Next() {
-		var item RuleGroup
-		var rulesText string
-		var builtin int
-		if err := rows.Scan(&item.ID, &item.Name, &item.Description, &rulesText, &builtin, &item.CreatedAt, &item.UpdatedAt); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal([]byte(rulesText), &item.Rules)
-		item.Builtin = builtin == 1
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-func (s *Service) SaveRuleGroup(group RuleGroup) error {
-	group.Name = strings.TrimSpace(group.Name)
-	if group.Name == "" {
-		return errors.New("规则组名称不能为空")
-	}
-	group.Rules = cleanRules(group.Rules)
-	if len(group.Rules) == 0 {
-		return errors.New("规则不能为空")
-	}
-	db, release, err := s.acquireDB()
-	if err != nil {
-		return err
-	}
-	defer release()
-	data, _ := json.Marshal(group.Rules)
-	_, err = db.Exec(`insert into route_rule_groups(name,description,rules,builtin,created_at,updated_at) values(?,?,?,?,?,?)
-		on conflict(name) do update set description=excluded.description,rules=excluded.rules,updated_at=excluded.updated_at`,
-		group.Name, group.Description, string(data), boolInt(group.Builtin), nowText(), nowText())
-	return err
-}
-
-func (s *Service) DeleteRuleGroup(name string) error {
-	name = strings.TrimSpace(name)
-	db, release, err := s.acquireDB()
-	if err != nil {
-		return err
-	}
-	defer release()
-	var builtin int
-	_ = db.QueryRow(`select coalesce(builtin,0) from route_rule_groups where name=?`, name).Scan(&builtin)
-	if builtin == 1 {
-		return errors.New("内置规则组不能删除")
-	}
-	_, err = db.Exec(`delete from route_rule_groups where name=?`, name)
-	return err
-}
-
-func (s *Service) ApplyRuleGroup(alias string, filenames []string, ruleName string, action string) (OperationResult, error) {
-	rules, err := s.findRuleGroupRules(ruleName)
-	if err != nil {
-		return OperationResult{}, err
-	}
-	unlock := s.lockNodeConfigAliases(alias)
-	defer unlock()
-	configs, err := s.loadNodeConfigMap(alias)
-	if err != nil {
-		return OperationResult{}, err
-	}
-	target := map[string]bool{}
-	for _, filename := range filenames {
-		target[filename] = true
-	}
-	changed := []string{}
-	for filename, config := range configs {
-		if len(target) > 0 && !target[filename] {
-			continue
-		}
-		if applyRulesToConfig(config, ruleName, rules, action) {
-			configs[filename] = config
-			changed = append(changed, filename)
-		}
-	}
-	if err := s.saveNodeConfigMap(alias, configs); err != nil {
-		return OperationResult{}, err
-	}
-	return OperationResult{Success: true, Message: "规则组处理完成", Count: len(changed), Items: changed}, nil
 }
 
 func (s *Service) TestProxyNodes(req ProxyDetectRequest) ([]ProxyDetectResult, error) {
@@ -1003,28 +554,10 @@ func ensureFeatureTables(db *sql.DB) error {
 		`create index if not exists idx_health_status_vps on health_status(vps_alias);`,
 		`create index if not exists idx_health_status_checked on health_status(last_checked_at desc,id desc);`,
 		`create index if not exists idx_node_connection_search on node_connection_records(ip,country,remark);`,
+		`create index if not exists idx_node_connection_lookup on node_connection_records(ip,port,username);`,
 	}, "\n")
 	_, err := db.Exec(schema)
 	return err
-}
-
-func defaultAutoDeleteSettings() AutoDeleteSettings {
-	return AutoDeleteSettings{Enabled: false, FailureDays: 3, CheckTime: "03:00", Timezone: "Asia/Shanghai", Concurrency: 10}
-}
-
-func normalizeAutoDeleteSettings(settings *AutoDeleteSettings) {
-	if settings.FailureDays <= 0 {
-		settings.FailureDays = 3
-	}
-	if settings.CheckTime == "" {
-		settings.CheckTime = "03:00"
-	}
-	if settings.Timezone == "" {
-		settings.Timezone = "Asia/Shanghai"
-	}
-	if settings.Concurrency <= 0 || settings.Concurrency > 100 {
-		settings.Concurrency = 10
-	}
 }
 
 func parseNodeConnectionLine(line string) (NodeConnectionRecord, bool) {
@@ -1794,73 +1327,6 @@ func isValidIPText(value string) bool {
 		return false
 	}
 	return net.ParseIP(value) != nil
-}
-
-func (s *Service) findRuleGroupRules(name string) ([]string, error) {
-	groups, err := s.GetRuleGroups()
-	if err != nil {
-		return nil, err
-	}
-	for _, group := range groups {
-		if strings.EqualFold(group.Name, name) {
-			return group.Rules, nil
-		}
-	}
-	return nil, errors.New("规则组不存在")
-}
-
-func applyRulesToConfig(config map[string]any, ruleName string, rules []string, action string) bool {
-	route, _ := config["route"].(map[string]any)
-	if route == nil {
-		route = map[string]any{}
-		config["route"] = route
-	}
-	rawRules, _ := route["rules"].([]any)
-	tag := "rule_group:" + ruleName
-	filtered := []any{}
-	for _, raw := range rawRules {
-		if rule, ok := raw.(map[string]any); ok && asString(rule["tag"]) == tag {
-			continue
-		}
-		filtered = append(filtered, raw)
-	}
-	if action == "remove" {
-		route["rules"] = filtered
-		return len(filtered) != len(rawRules)
-	}
-	for _, ruleLine := range rules {
-		filtered = append(filtered, map[string]any{"tag": tag, "domain_suffix": []any{ruleLine}, "outbound": "direct"})
-	}
-	route["rules"] = filtered
-	return true
-}
-
-func cleanRules(rules []string) []string {
-	result := []string{}
-	seen := map[string]bool{}
-	for _, rule := range rules {
-		rule = strings.TrimSpace(rule)
-		if rule != "" && !seen[rule] {
-			seen[rule] = true
-			result = append(result, rule)
-		}
-	}
-	return result
-}
-
-func splitLines(text string) []string {
-	result := []string{}
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			result = append(result, line)
-		}
-	}
-	return result
-}
-
-func groupFromTag(tag string) string {
-	return tag
 }
 
 func nowText() string {

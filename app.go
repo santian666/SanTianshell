@@ -38,8 +38,6 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const appVersion = "0.1.77"
-
 const (
 	maxAIModelsResponseSize  = 2 << 20
 	maxAIErrorMessageLength  = 300

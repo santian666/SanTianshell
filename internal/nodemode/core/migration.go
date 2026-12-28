@@ -355,10 +355,8 @@ func (s *Service) ImportPortableData(data PortableNodeData, keyPathRemap map[str
 		return fmt.Errorf("还原 sbconfig.json 失败: %w", err)
 	}
 
-	s.nodeCacheMu.Lock()
-	s.nodeCacheSignature = ""
-	s.nodeCache = nil
-	s.nodeCacheMu.Unlock()
+	s.invalidateNodeCache()
+	s.invalidateDeletedRecordsCache()
 
 	s.middleSettingsMu.Lock()
 	if data.HasMiddleHistory {

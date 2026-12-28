@@ -1,3 +1,5 @@
+import { createNodeDiagnosticsController } from "./diagnostics-ui.js";
+
 const hostWindow = window.parent !== window && window.parent?.go ? window.parent : window;
 const shellActionHost = new URLSearchParams(window.location.search).has("shellAction");
 if (shellActionHost) document.documentElement.classList.add("shell-action-host");
@@ -1495,20 +1497,38 @@ async function loadMiddleSettings() {
   }
 }
 
+async function ensureOverviewLoaded(force = false) {
+  if (!force && state.overview && !state.nodeModeDirty) return state.overview;
+  await loadOverview();
+  state.nodeModeRefreshedAt = Date.now();
+  state.nodeModeDirty = false;
+  return state.overview;
+}
+
 async function loadOverview() {
-  await loadMiddleSettings();
-  const cached = loadOverviewCache();
-  if (cached) renderCachedOverview(cached);
+  if (!shellActionHost) {
+    await loadMiddleSettings();
+    const cached = loadOverviewCache();
+    if (cached) renderCachedOverview(cached);
+  }
   state.overview = await api.GetOverview();
   state.overviewReady = true;
-  saveOverviewCache(state.overview);
+  if (!shellActionHost) {
+    saveOverviewCache(state.overview);
+  }
   rebuildVpsIndex();
+  if (shellActionHost) {
+    fillAliasFilters();
+    return;
+  }
   setText("versionText", `版本 ${state.overview.appInfo.version}`);
   setText("dataPath", `数据目录：${state.overview.appInfo.dataDir}`);
   setText("vpsCount", state.overview.stats.vpsCount);
   setText("nodeCount", state.overview.stats.nodeCount);
   setText("backupCount", state.overview.stats.backupCount);
-  renderVPS();
+  if (hostWindow === window || !el("vpsView")?.classList.contains("hidden")) {
+    renderVPS();
+  }
   fillAliasFilters();
   scheduleStartupStatusRefresh();
 }
@@ -1911,13 +1931,10 @@ function renderNodes() {
       <td><button class="link-btn outbound-query" data-key="${escapeHtml(key)}">${escapeHtml(outboundStatus)}</button></td>
       <td class="${outboundCellClass}" data-copy="${escapeHtml(fullOutbound)}" title="${escapeHtml(outboundCellTitle)}">${escapeHtml(node.outboundIp || "无")}</td>
       <td><div class="actions node-actions">
-        <button class="btn small secondary" data-action="detail" data-key="${escapeHtml(key)}">详情</button>
         <button class="btn small success" data-action="copy" data-key="${escapeHtml(key)}">复制</button>
+        <button class="btn small secondary" data-action="detail" data-key="${escapeHtml(key)}">详情</button>
         <button class="btn small danger" data-action="delete" data-key="${escapeHtml(key)}">删除</button>
-        <button class="btn small warning" data-action="delete-group" data-key="${escapeHtml(key)}">删除同组</button>
-        <button class="btn small slate" data-action="copy-group" data-key="${escapeHtml(key)}">复制同组</button>
-        <button class="btn small primary" data-action="download-group" data-key="${escapeHtml(key)}">下载</button>
-        <button class="btn small success" data-action="doc" data-key="${escapeHtml(key)}" ${docBusy ? "disabled" : ""}>${docBusy ? "导出中" : "文档"}</button>
+        <button class="btn small slate node-more-trigger" type="button" data-node-more="${escapeHtml(key)}" aria-haspopup="menu" aria-expanded="false">${docBusy ? "导出中" : "更多 ▾"}</button>
       </div></td>
       <td><button class="btn small secondary" data-action="qr" data-key="${escapeHtml(key)}">二维码</button></td>
     </tr>`;
@@ -1925,24 +1942,29 @@ function renderNodes() {
   const tbody = el("nodeRows");
   const tableCard = tbody?.closest(".nodes-table-card");
   const active = tbody?.contains(document.activeElement) ? document.activeElement : null;
-  const focusKey = active?.dataset?.key || "";
+  const focusKey = active?.dataset?.key || active?.dataset?.nodeMore || "";
   const focusKind = active?.classList?.contains("node-select")
     ? "select"
     : active?.classList?.contains("outbound-query")
       ? "outbound"
-      : active?.dataset?.action || "";
+      : active?.dataset?.nodeMore
+        ? "more"
+        : active?.dataset?.action || "";
   const scrollTop = tableCard?.scrollTop || 0;
   const scrollLeft = tableCard?.scrollLeft || 0;
   const nextHTML = rows || `<tr><td colspan="11" class="muted center">没有找到任何节点配置</td></tr>`;
   if (tbody && state.nodeRowsHTML !== nextHTML) {
+    closeNodeMoreMenu();
     tbody.innerHTML = nextHTML;
     state.nodeRowsHTML = nextHTML;
     wireNodeTable();
     if (focusKey) {
-      const target = Array.from(tbody.querySelectorAll("[data-key]")).find((item) => {
-        if (item.dataset.key !== focusKey) return false;
+      const target = Array.from(tbody.querySelectorAll("[data-key], [data-node-more]")).find((item) => {
+        const itemKey = item.dataset.key || item.dataset.nodeMore || "";
+        if (itemKey !== focusKey) return false;
         if (focusKind === "select") return item.classList.contains("node-select");
         if (focusKind === "outbound") return item.classList.contains("outbound-query");
+        if (focusKind === "more") return Boolean(item.dataset.nodeMore);
         return item.dataset.action === focusKind;
       });
       try {
@@ -2115,6 +2137,90 @@ function setupNodeOutboundBatchFilter() {
 }
 
 let lastSelectedInputKey = null;
+let activeNodeMoreKey = "";
+
+function closeNodeMoreMenu() {
+  activeNodeMoreKey = "";
+  const menu = el("nodeRowMoreMenu");
+  if (menu && !menu.classList.contains("hidden")) {
+    menu.classList.add("hidden");
+    menu.innerHTML = "";
+  }
+  document.querySelectorAll(".node-more-trigger.active").forEach((btn) => {
+    btn.classList.remove("active");
+    btn.setAttribute("aria-expanded", "false");
+  });
+}
+
+function runNodeRowAction(action, key) {
+  const node = findNodeByKey(key);
+  if (!node) return showToast("节点不存在");
+  const group = groupFromNode(node);
+  switch (action) {
+    case "detail":
+      showNodeDetail(key);
+      break;
+    case "copy":
+      copyNodeLink(key);
+      break;
+    case "delete":
+      deleteNode(node.vpsAlias, node.fileName);
+      break;
+    case "delete-group":
+      deleteNodeGroup(node.vpsAlias, group);
+      break;
+    case "copy-group":
+      copyGroupLinks(node.vpsAlias, group);
+      break;
+    case "download-group":
+      downloadGroup(node.vpsAlias, group);
+      break;
+    case "doc":
+      downloadNodeDoc(key);
+      break;
+    case "qr":
+      showNodeQR(key);
+      break;
+  }
+}
+
+function openNodeMoreMenu(triggerBtn, key) {
+  const menu = el("nodeRowMoreMenu");
+  if (!menu || !triggerBtn) return;
+  if (!menu.classList.contains("hidden") && activeNodeMoreKey === key) {
+    closeNodeMoreMenu();
+    return;
+  }
+  const node = findNodeByKey(key);
+  if (!node) return showToast("节点不存在");
+  closeNodeMoreMenu();
+  activeNodeMoreKey = key;
+  triggerBtn.classList.add("active");
+  triggerBtn.setAttribute("aria-expanded", "true");
+  const docBusy = state.exportingNodeDocs.has(key);
+  menu.innerHTML = `
+    <button type="button" class="node-more-item" role="menuitem" data-action="copy-group" data-key="${escapeHtml(key)}">复制同组链接</button>
+    <button type="button" class="node-more-item" role="menuitem" data-action="download-group" data-key="${escapeHtml(key)}">下载同组配置</button>
+    <button type="button" class="node-more-item" role="menuitem" data-action="doc" data-key="${escapeHtml(key)}" ${docBusy ? "disabled" : ""}>${docBusy ? "正在导出文档..." : "导出节点文档"}</button>
+    <div class="node-more-divider"></div>
+    <button type="button" class="node-more-item danger" role="menuitem" data-action="delete-group" data-key="${escapeHtml(key)}">删除同组节点</button>
+  `;
+  menu.style.visibility = "hidden";
+  menu.classList.remove("hidden");
+  const rect = triggerBtn.getBoundingClientRect();
+  const menuWidth = menu.offsetWidth || 148;
+  const menuHeight = menu.offsetHeight || 152;
+  const pad = 10;
+  let left = rect.right - menuWidth;
+  if (left < pad) left = pad;
+  if (left + menuWidth > window.innerWidth - pad) left = Math.max(pad, window.innerWidth - menuWidth - pad);
+  const spaceBelow = window.innerHeight - rect.bottom - pad;
+  const flipUp = spaceBelow < menuHeight && rect.top > menuHeight + pad;
+  const top = flipUp ? Math.max(pad, rect.top - menuHeight - 4) : Math.min(window.innerHeight - menuHeight - pad, rect.bottom + 4);
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+  menu.style.visibility = "visible";
+}
 
 function wireNodeTable() {
   const tbody = el("nodeRows");
@@ -2130,6 +2236,7 @@ function wireNodeTable() {
   tbody.onclick = (event) => {
     const input = event.target.closest(".node-select");
     if (input) {
+      closeNodeMoreMenu();
       if (event.shiftKey && lastSelectedInputKey && lastSelectedInputKey !== input.dataset.key) {
         const allInputs = Array.from(tbody.querySelectorAll(".node-select"));
         const lastIdx = allInputs.findIndex((item) => item.dataset.key === lastSelectedInputKey);
@@ -2149,6 +2256,13 @@ function wireNodeTable() {
       lastSelectedInputKey = input.dataset.key;
       return;
     }
+    const moreTrigger = event.target.closest("[data-node-more]");
+    if (moreTrigger) {
+      event.stopPropagation();
+      openNodeMoreMenu(moreTrigger, moreTrigger.dataset.nodeMore);
+      return;
+    }
+    closeNodeMoreMenu();
     const copyCell = event.target.closest(".copy-cell");
     if (copyCell) {
       const value = copyCell.dataset.copy || "";
@@ -2162,35 +2276,7 @@ function wireNodeTable() {
     }
     const button = event.target.closest("button[data-action]");
     if (!button || button.disabled) return;
-    const node = findNodeByKey(button.dataset.key);
-    if (!node) return showToast("节点不存在");
-    const group = groupFromNode(node);
-    switch (button.dataset.action) {
-      case "detail":
-        showNodeDetail(button.dataset.key);
-        break;
-      case "copy":
-        copyNodeLink(button.dataset.key);
-        break;
-      case "delete":
-        deleteNode(node.vpsAlias, node.fileName);
-        break;
-      case "delete-group":
-        deleteNodeGroup(node.vpsAlias, group);
-        break;
-      case "copy-group":
-        copyGroupLinks(node.vpsAlias, group);
-        break;
-      case "download-group":
-        downloadGroup(node.vpsAlias, group);
-        break;
-      case "doc":
-        downloadNodeDoc(button.dataset.key);
-        break;
-      case "qr":
-        showNodeQR(button.dataset.key);
-        break;
-    }
+    runNodeRowAction(button.dataset.action, button.dataset.key);
   };
 }
 
@@ -2570,24 +2656,26 @@ async function restoreJsonFromNodes() {
 }
 
 function setView(name, options = {}) {
+  closeNodeMoreMenu();
   document.querySelectorAll(".nav-item").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === name));
   ["vps", "nodes", "proxy", "middle", "backups", "records", "connections", "rules", "deleted", "debug"].forEach((view) => el(`${view}View`).classList.toggle("hidden", view !== name));
   const titles = {
     vps: ["VPS 连接列表", "管理服务器、Sing-box 状态和节点配置。"],
     nodes: ["所有节点的聚合列表", ""],
-    proxy: ["代理检测", "SOCKS5、HTTP 验证真实代理请求；VMess、Trojan 仅检测端点连通。"],
-    middle: ["中转加速", "批量生成中转后的节点或代理地址。"],
+    proxy: ["代理检测", "批量检测代理连通性与真实出口 IP。"],
+    middle: ["中转加速", "批量生成中转节点或导出表格。"],
     backups: ["备份记录", "查看、还原、删除本地备份文件。"],
     records: ["节点记录", "管理节点采购和续费记录。"],
     connections: ["连接记录", "导入、搜索、导出落地连接信息。"],
     rules: ["规则组", "管理并应用节点路由规则组。"],
-    deleted: ["删除记录", "自动删除会保留节点快照，可在这里恢复并重新发布到对应 VPS。"],
+    deleted: ["删除记录", "已删除节点快照，支持批量测活与一键恢复。"],
     debug: ["VPS 调试", "执行 Ping、MTR、端口检测、流量查看。"],
   };
   el("pageTitle").textContent = titles[name][0];
   el("pageDesc").textContent = titles[name][1];
   el("addVpsBtn").classList.toggle("hidden", name !== "vps");
   el("vpsCountryFilterWrap").classList.toggle("hidden", name !== "vps");
+  if (name === "vps" && state.overview) renderVPS();
   if (name === "nodes" && !options.skipNodeLoad) loadNodes();
   if (name === "records") loadRecords();
   if (name === "connections") loadConnections();
@@ -2596,6 +2684,7 @@ function setView(name, options = {}) {
 }
 
 async function refreshNodeMode(force = false, refreshActiveNodes = true) {
+  if (shellActionHost && !state.overview && !force) return;
   const fresh = Date.now() - state.nodeModeRefreshedAt < 15000;
   if (!force && !state.nodeModeDirty && fresh) return;
   if (state.nodeModeRefreshPromise) return state.nodeModeRefreshPromise;
@@ -3069,8 +3158,6 @@ async function controlSingbox(alias, action, button = null) {
 }
 
 let trafficAutoTimer = 0;
-let singboxLogAutoTimer = 0;
-let singboxLogRawText = "";
 
 async function pollVPSRecoveryAfterReboot(alias) {
   const maxAttempts = 36;
@@ -4063,7 +4150,8 @@ function renderPortLimitDiagnostics(diag) {
   `;
 }
 
-function openBackups(alias) {
+async function openBackups(alias) {
+  await ensureOverviewLoaded();
   state.backupActionId += 1;
   state.backupTargetAlias = alias || "";
   clearBackupPreview();
@@ -4443,9 +4531,9 @@ async function openAddNode(alias = "") {
   const targetAlias = String(alias || "").trim();
   if (!targetAlias) return showToast("未指定目标 VPS");
   state.nodeTargetAlias = targetAlias;
-  if (!state.vpsIndex.has(targetAlias)) {
+  if (!state.vpsIndex.has(targetAlias) || state.nodeModeDirty) {
     try {
-      await loadOverview();
+      await ensureOverviewLoaded();
     } catch (error) {
       state.nodeTargetAlias = "";
       return showToast(frontendErrorMessage(error, "目标 VPS 加载失败"));
@@ -5285,265 +5373,44 @@ async function saveModifyOutbound() {
   }
 }
 
-function openDebug(alias) {
-  el("debugAlias").value = alias;
-  setText("debugModalTitle", `${alias || "VPS"} 调试`);
-  if (el("debugIperfCurrent")) {
-    el("debugIperfCurrent").value = alias || "__local_windows__";
-    updateDebugIperfTargetOptions(el("debugIperfCurrent").value);
-  }
-  if (el("debugIperfTarget")) {
-    const target = (state.overview?.vpsList || []).find((v) => (v.alias || v.id) !== alias);
-    el("debugIperfTarget").value = target ? (target.alias || target.id) : "";
-  }
-  setDebugTab("basic");
-  el("debugModal").classList.remove("hidden");
-}
-function closeDebugModal() { el("debugModal").classList.add("hidden"); }
-function setDebugTab(tab) {
-  const isIperf = tab === "iperf3";
-  document.querySelectorAll("#debugModal .debug-tab").forEach((btn, index) => {
-    btn.classList.toggle("active", isIperf ? index === 1 : index === 0);
-  });
-  el("debugBasicPanel")?.classList.toggle("hidden", isIperf);
-  el("debugIperfPanel")?.classList.toggle("hidden", !isIperf);
-}
-async function runDebug(action) {
-  const target = action === "iperf3" ? el("debugIperfTarget").value : el("debugTarget").value.trim();
-  const alias = action === "iperf3" ? el("debugIperfCurrent").value : el("debugAlias").value;
-  setText("debugSummary", `${action} 执行中...`);
-  setText("debugAnalysis", "正在等待返回结果。");
-  el("debugResult").textContent = "执行中...";
-  try {
-    const result = await api.DebugVPS(alias, action, target, Number(el("debugPort").value || 0));
-    el("debugResult").textContent = result.output || result.stdout || result.stderr || JSON.stringify(result, null, 2);
-    setText("debugSummary", result.message || result.summary || "调试完成");
-    setText("debugAnalysis", result.analysis || result.summary || result.message || "请查看左侧原始结果。");
-  } catch (err) {
-    const message = String(err?.message || err || "调试执行失败");
-    el("debugResult").textContent = message;
-    setText("debugSummary", message);
-    setText("debugAnalysis", "执行失败，请检查 VPS 连接、目标地址和工具安装状态。");
-  }
-}
-
-function renderSingboxLogText() {
-  const pre = el("singboxLogContent");
-  if (!pre) return;
-  const level = el("singboxLogLevel")?.value || "all";
-  let shown = singboxLogRawText || "暂无日志输出";
-  if (level === "warn" && singboxLogRawText) {
-    const filtered = singboxLogRawText
-      .split(/\r?\n/)
-      .filter((line) => /\b(error|fatal|panic|warn|warning|failed|refused)\b/i.test(line) || line.startsWith("==="));
-    shown = filtered.length ? filtered.join("\n") : "当前日志中未检测到 ERROR / WARN 记录";
-  }
-  pre.textContent = shown;
-  pre.scrollTop = pre.scrollHeight;
-}
-
-async function viewSingboxLog(alias) {
-  if (el("singboxLogAlias")) {
-    fillAliasFilters();
-    if (alias) el("singboxLogAlias").value = alias;
-    else alias = el("singboxLogAlias").value;
-  }
-  if (singboxLogAutoTimer) { window.clearInterval(singboxLogAutoTimer); singboxLogAutoTimer = 0; }
-  if (el("singboxLogAutoRefresh")) el("singboxLogAutoRefresh").checked = false;
-  setText("singboxLogModalTitle", `${alias || "VPS"} sing-box 运行日志`);
-  el("singboxLogModal")?.classList.remove("hidden");
-  await refreshSingboxLog();
-}
-
-function closeSingboxLogModal() {
-  if (singboxLogAutoTimer) { window.clearInterval(singboxLogAutoTimer); singboxLogAutoTimer = 0; }
-  if (el("singboxLogAutoRefresh")) el("singboxLogAutoRefresh").checked = false;
-  el("singboxLogModal")?.classList.add("hidden");
-}
-
-function diagnoseSingboxLogWithAI() {
-  const alias = el("singboxLogAlias")?.value || "";
-  const content = (el("singboxLogContent")?.textContent || singboxLogRawText || "").trim();
-  if (!content) return showToast("暂无可供诊断的日志内容");
-  const excerpt = content.length > 6000 ? content.slice(-6000) : content;
-  window.parent?.postMessage({ type: "node-ai-diagnose", alias, log: excerpt }, "*");
-  closeSingboxLogModal();
-}
-
-async function refreshSingboxLog(silent = false) {
-  const alias = el("singboxLogAlias")?.value || "";
-  const lines = Number(el("singboxLogLines")?.value || 200);
-  const pre = el("singboxLogContent");
-  const status = el("singboxLogStatus");
-  if (!alias) {
-    if (pre) pre.textContent = "请先选择 VPS";
-    return;
-  }
-  setText("singboxLogModalTitle", `${alias} sing-box 运行日志`);
-  if (status) status.textContent = "正在拉取日志...";
-  if (!silent && pre) pre.textContent = "正在连接 VPS 并读取 sing-box 运行日志，请稍候...";
-  try {
-    const result = await api.GetSingboxLog(alias, lines);
-    singboxLogRawText = result.output || result.stdout || result.stderr || result.message || "暂无日志输出";
-    renderSingboxLogText();
-    const timeStr = new Date().toLocaleTimeString();
-    if (status) status.textContent = `已获取 (更新于 ${timeStr})`;
-  } catch (err) {
-    const msg = String(err?.message || err || "获取日志失败");
-    if (pre) pre.textContent = `获取日志失败：${msg}`;
-    if (status) status.textContent = "获取失败";
-  }
-}
-
-async function copySingboxLog() {
-  const pre = el("singboxLogContent");
-  const text = pre?.textContent || "";
-  if (!text) {
-    showToast("没有可复制的日志");
-    return;
-  }
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-    } else {
-      const textarea = document.createElement("textarea");
-      textarea.value = text;
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand("copy");
-      document.body.removeChild(textarea);
-    }
-    showToast("日志已复制到剪贴板");
-  } catch (err) {
-    showToast(`复制失败: ${String(err?.message || err)}`);
-  }
-}
-
-function clearSingboxLogView() {
-  const pre = el("singboxLogContent");
-  if (pre) pre.textContent = "";
-  const status = el("singboxLogStatus");
-  if (status) status.textContent = "已清空显示";
-}
-
-async function loadRecords() {
-  state.records = await api.GetNodeRecords();
-  const rows = state.records.map((r) => `<tr><td>${escapeHtml(r.country)}</td><td>${escapeHtml(r.quantity)}</td><td>${escapeHtml(r.created_date)}</td><td>${escapeHtml(r.renewal_date)}</td><td>${escapeHtml(r.remark)}</td><td><button class="btn small secondary" data-record-action="edit" data-id="${escapeHtml(r.id)}">编辑</button><button class="btn small danger" data-record-action="delete" data-id="${escapeHtml(r.id)}">删除</button></td></tr>`).join("");
-  el("recordRows").innerHTML = rows || `<tr><td colspan="6" class="muted">暂无记录</td></tr>`;
-  el("recordRows").onclick = (event) => {
-    const button = event.target.closest("button[data-record-action]");
-    if (!button) return;
-    const id = Number(button.dataset.id);
-    if (button.dataset.recordAction === "edit") editRecord(id);
-    if (button.dataset.recordAction === "delete") deleteRecord(id);
-  };
-}
-function openRecordModal(record) {
-  state.editingRecord = record || null;
-  el("recordCountry").value = record?.country || "";
-  el("recordQuantity").value = record?.quantity || 1;
-  el("recordCreatedDate").value = record?.created_date || "";
-  el("recordRenewalDate").value = record?.renewal_date || "";
-  el("recordRemark").value = record?.remark || "";
-  el("recordModal").classList.remove("hidden");
-}
-function closeRecordModal() { el("recordModal").classList.add("hidden"); }
-function editRecord(id) { openRecordModal(state.records.find((r) => r.id === id)); }
-async function saveRecord() {
-  const saveBtn = el("saveRecordBtn");
-  const cancelBtn = el("cancelRecordModalBtn");
-  const closeBtn = el("closeRecordModalBtn");
-  if (saveBtn?.disabled) return;
-  try {
-    if (saveBtn) {
-      saveBtn.disabled = true;
-      saveBtn.textContent = "保存中...";
-    }
-    if (cancelBtn) cancelBtn.disabled = true;
-    if (closeBtn) closeBtn.disabled = true;
-    await api.SaveNodeRecord({ id: state.editingRecord?.id || 0, country: el("recordCountry").value.trim(), quantity: Number(el("recordQuantity").value || 1), created_date: el("recordCreatedDate").value, renewal_date: el("recordRenewalDate").value, remark: el("recordRemark").value.trim() });
-    closeRecordModal();
-    showToast("记录已保存");
-    await loadRecords();
-  } finally {
-    if (saveBtn) {
-      saveBtn.disabled = false;
-      saveBtn.textContent = "保存";
-    }
-    if (cancelBtn) cancelBtn.disabled = false;
-    if (closeBtn) closeBtn.disabled = false;
-  }
-}
-async function deleteRecord(id) {
-  if (!await appConfirm("确认删除这条记录吗？", "删除记录")) return;
-  await api.DeleteNodeRecord(id);
-  await loadRecords();
-}
-
-async function loadConnections() {
-  state.connections = await api.SearchNodeConnections(el("connectionSearch").value.trim(), 300);
-  const rows = state.connections.map((item) => `<tr><td>${escapeHtml(item.ip)}</td><td>${escapeHtml(item.port)}</td><td>${escapeHtml(item.username)}</td><td>${escapeHtml(item.password)}</td><td>${escapeHtml(item.renewal_date)}</td><td>${escapeHtml(item.remark)}</td><td>${escapeHtml(item.country)}</td><td><button class="btn small danger" data-connection-action="delete" data-id="${escapeHtml(item.id)}">删除</button></td></tr>`).join("");
-  el("connectionRows").innerHTML = rows || `<tr><td colspan="8" class="muted">暂无连接记录</td></tr>`;
-  el("connectionRows").onclick = (event) => {
-    const button = event.target.closest("button[data-connection-action='delete']");
-    if (button) deleteConnection(Number(button.dataset.id));
-  };
-}
-async function importConnections() {
-  const result = await api.ImportNodeConnections(el("connectionImportText").value);
-  showToast(result.message);
-  await loadConnections();
-}
-async function deleteConnection(id) {
-  if (!await appConfirm("确认删除这条连接记录吗？", "删除连接记录")) return;
-  await api.DeleteNodeConnection(id);
-  await loadConnections();
-}
-async function clearConnections() {
-  const text = await appPrompt("输入“确认清空”以清空连接记录", "清空连接记录");
-  if (!text) return;
-  const count = await api.ClearNodeConnections(text);
-  showToast(`已清空 ${count} 条`);
-  await loadConnections();
-}
-async function exportConnections() {
-  const csv = await api.ExportNodeConnections(el("connectionSearch").value.trim());
-  showDetail("导出结果", csv);
-}
-
-async function loadRules() {
-  state.rules = await api.GetRuleGroups();
-  const rows = state.rules.map((item) => `<tr><td>${escapeHtml(item.name)}</td><td>${escapeHtml(item.description)}</td><td>${item.rules.length}</td><td><button class="btn small secondary" data-rule-action="edit" data-name="${escapeHtml(item.name)}">编辑</button><button class="btn small danger" data-rule-action="delete" data-name="${escapeHtml(item.name)}">删除</button></td></tr>`).join("");
-  el("ruleRows").innerHTML = rows || `<tr><td colspan="4" class="muted">暂无规则组</td></tr>`;
-  el("ruleRows").onclick = (event) => {
-    const button = event.target.closest("button[data-rule-action]");
-    if (!button) return;
-    if (button.dataset.ruleAction === "edit") editRule(button.dataset.name || "");
-    if (button.dataset.ruleAction === "delete") deleteRule(button.dataset.name || "");
-  };
-}
-function editRule(name) {
-  const item = state.rules.find((rule) => rule.name === name);
-  if (!item) return;
-  el("ruleName").value = item.name;
-  el("ruleDescription").value = item.description || "";
-  el("ruleLines").value = item.rules.join("\n");
-}
-async function saveRule() {
-  await api.SaveRuleGroup({ name: el("ruleName").value.trim(), description: el("ruleDescription").value.trim(), rules: el("ruleLines").value.split("\n").map((v) => v.trim()).filter(Boolean) });
-  showToast("规则组已保存");
-  await loadRules();
-}
-async function deleteRule(name) {
-  if (!await appConfirm(`确认删除规则组 ${name} 吗？`, "删除规则组")) return;
-  await api.DeleteRuleGroup(name);
-  await loadRules();
-}
-async function applyRule() {
-  const files = el("ruleFiles").value.split("\n").map((v) => v.trim()).filter(Boolean);
-  const result = await api.ApplyRuleGroup(el("ruleAlias").value, files, el("ruleName").value.trim(), "add");
-  showToast(result.message);
-}
+const {
+  openDebug,
+  closeDebugModal,
+  setDebugTab,
+  runDebug,
+  renderSingboxLogText,
+  viewSingboxLog,
+  closeSingboxLogModal,
+  setSingboxLogAutoRefresh,
+  diagnoseSingboxLogWithAI,
+  refreshSingboxLog,
+  copySingboxLog,
+  clearSingboxLogView,
+  loadRecords,
+  openRecordModal,
+  closeRecordModal,
+  saveRecord,
+  loadConnections,
+  importConnections,
+  clearConnections,
+  exportConnections,
+  loadRules,
+  saveRule,
+  applyRule,
+} = createNodeDiagnosticsController({
+  state,
+  api,
+  el: (id) => el(id),
+  setText: (...args) => setText(...args),
+  escapeHtml: (v) => escapeHtml(v),
+  showToast: (...args) => showToast(...args),
+  showDetail: (...args) => showDetail(...args),
+  appConfirm: (...args) => appConfirm(...args),
+  appPrompt: (...args) => appPrompt(...args),
+  ensureOverviewLoaded: (...args) => ensureOverviewLoaded(...args),
+  fillAliasFilters: (...args) => fillAliasFilters(...args),
+  updateDebugIperfTargetOptions: (...args) => updateDebugIperfTargetOptions(...args),
+});
 
 function setBatchRuleProgress(percent, text = "") {
   const box = el("batchRuleProgress");
@@ -6576,8 +6443,26 @@ on("trafficAutoRefresh", "change", () => {
 el("toast")?.addEventListener("click", (event) => {
   if (event.target === el("toast")) closeToast();
 });
+el("nodeRowMoreMenu")?.addEventListener("click", (event) => {
+  const btn = event.target.closest("button[data-action]");
+  if (!btn || btn.disabled) return;
+  const { action, key } = btn.dataset;
+  closeNodeMoreMenu();
+  runNodeRowAction(action, key);
+});
+document.addEventListener("pointerdown", (event) => {
+  if (!activeNodeMoreKey) return;
+  if (event.target.closest("#nodeRowMoreMenu") || event.target.closest("[data-node-more]")) return;
+  closeNodeMoreMenu();
+});
+window.addEventListener("scroll", () => { if (activeNodeMoreKey) closeNodeMoreMenu(); }, true);
+window.addEventListener("resize", () => { if (activeNodeMoreKey) closeNodeMoreMenu(); });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
+  if (activeNodeMoreKey) {
+    closeNodeMoreMenu();
+    return;
+  }
   if (!el("toast")?.classList.contains("hidden")) {
     closeToast();
     return;
@@ -6608,12 +6493,7 @@ on("refreshSingboxLogBtn", "click", () => refreshSingboxLog(false));
 on("singboxLogLevel", "change", renderSingboxLogText);
 on("diagnoseSingboxLogBtn", "click", diagnoseSingboxLogWithAI);
 on("singboxLogAutoRefresh", "change", () => {
-  if (singboxLogAutoTimer) { window.clearInterval(singboxLogAutoTimer); singboxLogAutoTimer = 0; }
-  if (el("singboxLogAutoRefresh")?.checked) {
-    singboxLogAutoTimer = window.setInterval(() => {
-      if (!el("singboxLogModal")?.classList.contains("hidden")) refreshSingboxLog(true).catch(() => {});
-    }, 3000);
-  }
+  setSingboxLogAutoRefresh(Boolean(el("singboxLogAutoRefresh")?.checked));
 });
 on("copySingboxLogBtn", "click", copySingboxLog);
 on("clearSingboxLogBtn", "click", clearSingboxLogView);
@@ -6822,10 +6702,12 @@ async function startApp() {
   const embeddedNodeMode = hostWindow !== window && !shellActionHost;
   if (embeddedNodeMode) setView("nodes", { skipNodeLoad: true });
   await waitForBackend();
-  await loadOverview();
-  if (embeddedNodeMode) await loadNodes();
-  state.nodeModeRefreshedAt = Date.now();
-  if (state.nodeModeRevision === revision) state.nodeModeDirty = false;
+  if (!shellActionHost) {
+    await loadOverview();
+    if (embeddedNodeMode) await loadNodes();
+    state.nodeModeRefreshedAt = Date.now();
+    if (state.nodeModeRevision === revision) state.nodeModeDirty = false;
+  }
 }
 
 window.nodeModeReady = startApp().catch((err) => {

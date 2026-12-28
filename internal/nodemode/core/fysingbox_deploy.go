@@ -16,15 +16,32 @@ import (
 
 const (
 	FysingboxCoreVersion       = "1.14.8-fysingbox-1.9.0"
-	FysingboxReleaseAssetTag   = "v0.1.77"
 	FysingboxReleaseLatestBase = "https://github.com/santian666/SanTianshell/releases/latest/download"
-	FysingboxReleaseBaseURL    = "https://github.com/santian666/SanTianshell/releases/download/" + FysingboxReleaseAssetTag
-	FysingboxGitTagRawBaseURL  = "https://raw.githubusercontent.com/santian666/SanTianshell/" + FysingboxReleaseAssetTag + "/kernel/fysingbox"
 	FysingboxGitRawBaseURL     = "https://raw.githubusercontent.com/santian666/SanTianshell/main/kernel/fysingbox"
 	FysingboxMirrorPrefix      = "https://gh-proxy.com/"
 	FysingboxLinuxAMD64SHA     = "a24d36ec0cc3ad9dad542b951fb08c6597e364608b513e6453a82364aa947970"
 	FysingboxLinuxARM64SHA     = "c8cf77a0a1295f143729d540f4c033cc057acf31f086f58e7473b78942b836a4"
 )
+
+var (
+	FysingboxReleaseAssetTag  = "v0.1.78"
+	FysingboxReleaseBaseURL   = "https://github.com/santian666/SanTianshell/releases/download/" + FysingboxReleaseAssetTag
+	FysingboxGitTagRawBaseURL = "https://raw.githubusercontent.com/santian666/SanTianshell/" + FysingboxReleaseAssetTag + "/kernel/fysingbox"
+)
+
+// SetReleaseAssetTag syncs the release asset tag from root version.json at startup.
+func SetReleaseAssetTag(tag string) {
+	tag = strings.TrimSpace(tag)
+	if tag == "" {
+		return
+	}
+	if !strings.HasPrefix(tag, "v") {
+		tag = "v" + tag
+	}
+	FysingboxReleaseAssetTag = tag
+	FysingboxReleaseBaseURL = "https://github.com/santian666/SanTianshell/releases/download/" + tag
+	FysingboxGitTagRawBaseURL = "https://raw.githubusercontent.com/santian666/SanTianshell/" + tag + "/kernel/fysingbox"
+}
 
 type DeployProgressEvent struct {
 	Alias   string `json:"alias"`

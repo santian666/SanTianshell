@@ -2,7 +2,11 @@
 chcp 65001 >nul
 setlocal
 
-set "VERSION=0.1.77"
+for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\sync-version.ps1"`) do set "VERSION=%%v"
+if "%VERSION%"=="" (
+    echo 无法从 version.json 读取版本号。
+    exit /b 1
+)
 set "RELEASE_DIR=release"
 set "X64_NAME=SanTianShell-%VERSION%-Windows-x64"
 set "IPERF3_SOURCE=build\windows\tools\iperf3\x64"

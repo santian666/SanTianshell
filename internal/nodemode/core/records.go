@@ -57,6 +57,9 @@ func (s *Service) createDeletedRecord(alias string, filename string, config map[
 		protectDBSecret(string(data)),
 		time.Now().Format("2006-01-02 15:04:05"),
 	)
+	if err == nil {
+		s.invalidateDeletedRecordsCache()
+	}
 	return err
 }
 
@@ -88,7 +91,11 @@ func (s *Service) createDeletedRecords(alias string, items map[string]map[string
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.invalidateDeletedRecordsCache()
+	return nil
 }
 
 func (s *Service) GetNodeRecords() ([]NodeRecord, error) {
@@ -141,12 +148,55 @@ func (s *Service) DeleteNodeRecord(id int) error {
 	return err
 }
 
+const deletedRecordsCacheTTL = 5 * time.Minute
+
 func (s *Service) GetDeletedRecords() ([]DeletedRecord, error) {
 	db, release, err := s.acquireDB()
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+
+	var count, maxID int
+	if err := db.QueryRow(`select count(*), coalesce(max(id), 0) from deleted_records`).Scan(&count, &maxID); err == nil {
+		s.deletedCacheMu.Lock()
+		sig := fmt.Sprintf("%d:%d:%d", count, maxID, s.deletedCacheEpoch)
+		if s.deletedCacheItems != nil && s.deletedCacheSig == sig && time.Now().Before(s.deletedCacheExpiresAt) {
+			cached := append([]DeletedRecord(nil), s.deletedCacheItems...)
+			s.deletedCacheMu.Unlock()
+			return cached, nil
+		}
+		epoch := s.deletedCacheEpoch
+		s.deletedCacheMu.Unlock()
+
+		rows, err := db.Query(`select id,coalesce(vps_alias,''),coalesce(vps_ip,''),coalesce(node_group,''),coalesce(node_tag,''),coalesce(filename,''),coalesce(inbound_port,0),coalesce(config_json,'{}'),coalesce(deleted_at,'') from deleted_records order by id desc limit 5000`)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		result := make([]DeletedRecord, 0, minInt(count, 5000))
+		for rows.Next() {
+			var item DeletedRecord
+			var configText string
+			if err := rows.Scan(&item.ID, &item.VPSAlias, &item.VPSIP, &item.NodeGroup, &item.NodeTag, &item.Filename, &item.InboundPort, &configText, &item.DeletedAt); err != nil {
+				return nil, err
+			}
+			_ = json.Unmarshal([]byte(unprotectDBSecret(configText)), &item.ConfigJSON)
+			result = append(result, item)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		s.deletedCacheMu.Lock()
+		if s.deletedCacheEpoch == epoch {
+			s.deletedCacheSig = sig
+			s.deletedCacheExpiresAt = time.Now().Add(deletedRecordsCacheTTL)
+			s.deletedCacheItems = append([]DeletedRecord(nil), result...)
+		}
+		s.deletedCacheMu.Unlock()
+		return result, nil
+	}
+
 	rows, err := db.Query(`select id,coalesce(vps_alias,''),coalesce(vps_ip,''),coalesce(node_group,''),coalesce(node_tag,''),coalesce(filename,''),coalesce(inbound_port,0),coalesce(config_json,'{}'),coalesce(deleted_at,'') from deleted_records order by id desc limit 5000`)
 	if err != nil {
 		return nil, err
@@ -166,6 +216,13 @@ func (s *Service) GetDeletedRecords() ([]DeletedRecord, error) {
 		return nil, err
 	}
 	return result, nil
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func (s *Service) RestoreDeletedRecord(id int) (OperationResult, error) {
@@ -286,6 +343,7 @@ func (s *Service) RollbackDeletedNodes(alias string, filenames []string) (Operat
 	if err := tx.Commit(); err != nil {
 		return OperationResult{}, err
 	}
+	s.invalidateDeletedRecordsCache()
 	return OperationResult{Success: true, Message: "已恢复本地节点", Count: len(restored), Items: restored}, nil
 }
 
@@ -456,6 +514,7 @@ func (s *Service) restoreDeletedRecordsBatch(ids []int) (OperationResult, error)
 	if err := tx.Commit(); err != nil {
 		return OperationResult{}, err
 	}
+	s.invalidateDeletedRecordsCache()
 	msg := "恢复完成：已恢复 " + strconv.Itoa(len(restored)) + " 条记录"
 	if len(conflicts) > 0 {
 		msg = fmt.Sprintf("已恢复 %d 条，跳过 %d 条冲突记录", len(restored), len(conflicts))
@@ -527,6 +586,7 @@ func ensureRecordTables(db *sql.DB) error {
 		`create table if not exists deleted_records (id integer primary key autoincrement,vps_alias text,vps_ip text,node_group text,node_tag text,filename text,inbound_port integer,config_json text,deleted_at timestamp default current_timestamp);`,
 		`create index if not exists idx_node_records_country on node_records(country);`,
 		`create index if not exists idx_deleted_records_vps_alias on deleted_records(vps_alias);`,
+		`create index if not exists idx_deleted_records_alias_file_id on deleted_records(vps_alias,filename,id desc);`,
 	}, "\n")
 	_, err := db.Exec(schema)
 	return err
