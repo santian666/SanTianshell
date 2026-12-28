@@ -103,6 +103,22 @@ func ReconcileHostLocalData(a *App, hostIDs, aliases []string) error {
 	return a.service.ReconcileHostLocalData(hostIDs, aliases)
 }
 
+// ExportPortableData exports all node-mode data with DPAPI secrets decrypted for encrypted cross-machine migration.
+func ExportPortableData(a *App) (core.PortableNodeData, error) {
+	if a == nil || a.service == nil {
+		return core.PortableNodeData{}, nil
+	}
+	return a.service.ExportPortableData()
+}
+
+// ImportPortableData restores all node-mode data and re-encrypts DPAPI secrets on the target machine.
+func ImportPortableData(a *App, data core.PortableNodeData, keyPathRemap map[string]string) error {
+	if a == nil || a.service == nil {
+		return nil
+	}
+	return a.service.ImportPortableData(data, keyPathRemap)
+}
+
 func (a *App) requireAccess() error {
 	if a == nil || a.service == nil {
 		return errors.New("节点模式服务未初始化")

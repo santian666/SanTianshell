@@ -10,6 +10,7 @@ import (
 	"santianshell/internal/diaglog"
 	"santianshell/internal/filedialog"
 	"santianshell/internal/nodemode"
+	nodemodecore "santianshell/internal/nodemode/core"
 	"santianshell/internal/singleton"
 
 	"github.com/wailsapp/wails/v2"
@@ -95,6 +96,17 @@ func main() {
 	app.setNodeDataCleanup(func(hostID, alias string) error {
 		return nodemode.ForgetHostLocalData(nodeMode, hostID, alias)
 	})
+	app.setNodeDataMigrator(
+		func() (nodemodecore.PortableNodeData, error) {
+			return nodemode.ExportPortableData(nodeMode)
+		},
+		func(data nodemodecore.PortableNodeData, keyRemap map[string]string) error {
+			return nodemode.ImportPortableData(nodeMode, data, keyRemap)
+		},
+		func(hostIDs, aliases []string) error {
+			return nodemode.ReconcileHostLocalData(nodeMode, hostIDs, aliases)
+		},
+	)
 	if err := wails.Run(&options.App{
 		Title: "SanTianShell", Width: 1200, Height: 800, MinWidth: 780, MinHeight: 600,
 		Frameless:        true,

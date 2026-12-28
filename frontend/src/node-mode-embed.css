@@ -161,6 +161,10 @@
 :root[data-shell-theme="dark"] td,
 :root[data-shell-theme="dark"] .nodes-table td,
 :root[data-shell-theme="dark"] .record-table td{color:#f1f5f9}
+:root[data-shell-theme="dark"] td.duplicate-outbound,
+:root[data-shell-theme="dark"] .nodes-table td.duplicate-outbound{color:#ff5c6c;font-weight:600}
+:root[data-shell-theme="dark"] td.duplicate-outbound:hover,
+:root[data-shell-theme="dark"] .nodes-table td.duplicate-outbound:hover{color:#ff8590}
 :root[data-shell-theme="dark"] .nav-item{color:#94a3b8}
 
 /* 深色按钮与复合控件补齐：诊断标签、分析区域和流量分段按钮。 */

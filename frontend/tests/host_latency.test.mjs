@@ -549,3 +549,131 @@ test("节点落地筛选支持单个与批量完整 ip:端口:账号:密码、so
   const partialSingle = runFilter("86.53.40");
   assert.deepEqual(partialSingle.map((n) => n.fileName), ["n1.json", "n2.json"]);
 });
+
+test("重复落地 IP 自动标记 duplicate-outbound 红色高亮，且直连无落地节点不误标红", () => {
+  const nodeMain = readFileSync(fileURLToPath(new URL("../src/node-mode/main.js", import.meta.url)), "utf8");
+  const nodeStyle = readFileSync(fileURLToPath(new URL("../src/node-mode/style.css", import.meta.url)), "utf8");
+  const nodeEmbedStyle = readFileSync(fileURLToPath(new URL("../src/node-mode/style.css", import.meta.url)), "utf8") + "\n" +
+    readFileSync(fileURLToPath(new URL("../src/node-mode-embed.css", import.meta.url)), "utf8");
+
+  assert.match(nodeStyle, /\.nodes-table td\.duplicate-outbound\s*\{[\s\S]*color:\s*var\(--danger\)/);
+  assert.match(nodeEmbedStyle, /:root\[data-shell-theme="dark"\]\s+\.nodes-table td\.duplicate-outbound\s*\{[\s\S]*color:\s*#ff5c6c/);
+
+  const startFn = nodeMain.indexOf("function formatSocks5Endpoint(");
+  const endFn = nodeMain.indexOf("function nodeLink(");
+  assert.notEqual(startFn, -1);
+  assert.notEqual(endFn, -1);
+  const snippet = nodeMain.slice(startFn, endFn);
+
+  const sampleNodes = [
+    { vpsAlias: "VPS-A", fileName: "d1.json", listenPort: 20001, outboundIp: "" },
+    { vpsAlias: "VPS-B", fileName: "d2.json", listenPort: 20002, outboundIp: "" },
+    { vpsAlias: "HZ德国", fileName: "a.json", listenPort: 20157, outboundIp: "86.53.65.102", outboundPort: 8873, outboundUsername: "u1", outboundPassword: "p1" },
+    { vpsAlias: "dedione-2", fileName: "b.json", listenPort: 20247, outboundIp: "86.53.65.102", outboundPort: 8873, outboundUsername: "u1", outboundPassword: "p1" },
+    { vpsAlias: "JP-YXVM", fileName: "c.json", listenPort: 20300, outboundIp: "149.102.33.88", outboundPort: 8536, outboundUsername: "u2", outboundPassword: "p2" },
+  ];
+
+  const state = { nodes: sampleNodes, nodeIndex: new Map(), nodeSearchIndex: new Map(), outboundIpPeers: new Map() };
+  const fns = vm.runInNewContext(
+    `(() => { ${snippet}\nreturn { rebuildNodeIndex, normalizeOutboundDuplicateKey, formatOutboundCellTitle, outboundFull }; })()`,
+    { state },
+  );
+  fns.rebuildNodeIndex();
+
+  // 无落地（"无" / 空）节点不计入重复落地
+  assert.equal(fns.normalizeOutboundDuplicateKey(sampleNodes[0]), "");
+  assert.equal(state.outboundIpPeers.has(""), false);
+
+  // 跨 VPS 重复的 86.53.65.102 被标记为 2 个节点重复并给出悬浮提示位置
+  const dupPeers = state.outboundIpPeers.get("86.53.65.102") || [];
+  assert.equal(dupPeers.length, 2);
+  const dupTitle = fns.formatOutboundCellTitle(fns.outboundFull(sampleNodes[2]), dupPeers);
+  assert.match(dupTitle, /重复落地（共 2 个节点：HZ德国:20157、dedione-2:20247）/);
+
+  // 唯一落地 149.102.33.88 不标红
+  const uniquePeers = state.outboundIpPeers.get("149.102.33.88") || [];
+  assert.equal(uniquePeers.length, 1);
+  assert.equal(fns.formatOutboundCellTitle(fns.outboundFull(sampleNodes[4]), uniquePeers), "点击复制：149.102.33.88:8536:u2:p2");
+});
+
+test("软件更新合并入下载与启动卡片，且检测到新版时设置按钮与更新按钮同步显示更新提示", () => {
+  const curMain = readFileSync(fileURLToPath(new URL("../src/main.js", import.meta.url)), "utf8");
+  const curLayout = readFileSync(fileURLToPath(new URL("../src/layout.css", import.meta.url)), "utf8");
+
+  // 确认独立 update-settings 卡片已移除，软件更新位于 download-startup-settings 内部
+  assert.doesNotMatch(curMain, /<article class="update-settings">/);
+  assert.match(curMain, /<article class="download-startup-settings">[\s\S]*<h3>下载与启动<\/h3>[\s\S]*<h4>软件更新<\/h4>[\s\S]*id="checkAppUpdateBtn"[\s\S]*<\/article>/);
+  assert.match(curMain, /id="hostTab"[\s\S]*id="settingsBtnUpdateTag"/);
+  assert.match(curLayout, /#hostTab\.has-update/);
+  assert.match(curLayout, /#checkAppUpdateBtn\.has-update/);
+
+  const startFn = curMain.indexOf("const appUpdateState = {");
+  const endFn = curMain.indexOf("async function checkAppUpdateSilently()");
+  assert.notEqual(startFn, -1);
+  assert.notEqual(endFn, -1);
+  const snippet = curMain.slice(startFn, endFn);
+
+  const makeNode = (text = "", hidden = false) => {
+    const classes = new Set(hidden ? ["hidden"] : []);
+    return {
+      textContent: text,
+      title: "",
+      disabled: false,
+      classList: {
+        add: (...c) => c.forEach((x) => classes.add(x)),
+        remove: (...c) => c.forEach((x) => classes.delete(x)),
+        toggle: (c, force) => {
+          const on = force === undefined ? !classes.has(c) : Boolean(force);
+          if (on) classes.add(c);
+          else classes.delete(c);
+          return on;
+        },
+        contains: (c) => classes.has(c),
+      },
+    };
+  };
+
+  const els = {
+    "#hostTab": makeNode("设置"),
+    "#settingsBtnUpdateTag": makeNode("有更新", true),
+    "#checkAppUpdateBtn": makeNode("检查更新"),
+    "#settingsUpdateBadge": makeNode("有新版本", true),
+    "#appUpdateCheckHint": makeNode("原地纯净更新"),
+  };
+
+  const { applyAppUpdateIndicator, appUpdateState } = vm.runInNewContext(
+    `(() => { ${snippet}\nreturn { applyAppUpdateIndicator, appUpdateState }; })()`,
+    { $: (sel) => els[sel] || null },
+  );
+
+  // 1) 检测到新版时：设置按钮与更新按钮同时高亮提示
+  applyAppUpdateIndicator({ available: true, currentVersion: "0.1.76", latestVersion: "v0.1.77" });
+  assert.equal(els["#hostTab"].classList.contains("has-update"), true);
+  assert.equal(els["#settingsBtnUpdateTag"].classList.contains("hidden"), false);
+  assert.equal(els["#checkAppUpdateBtn"].classList.contains("has-update"), true);
+  assert.equal(els["#checkAppUpdateBtn"].textContent, "有新版本 v0.1.77");
+  assert.equal(els["#settingsUpdateBadge"].classList.contains("hidden"), false);
+  assert.equal(els["#settingsUpdateBadge"].textContent, "可更新 v0.1.77");
+  assert.match(els["#appUpdateCheckHint"].textContent, /发现新版本 v0\.1\.77/);
+  assert.equal(Boolean(appUpdateState.availableInfo), true);
+
+  // 2) 无新版时：恢复默认状态，不留残余角标
+  applyAppUpdateIndicator({ available: false, currentVersion: "0.1.77", latestVersion: "v0.1.77" });
+  assert.equal(els["#hostTab"].classList.contains("has-update"), false);
+  assert.equal(els["#settingsBtnUpdateTag"].classList.contains("hidden"), true);
+  assert.equal(els["#checkAppUpdateBtn"].classList.contains("has-update"), false);
+  assert.equal(els["#checkAppUpdateBtn"].textContent, "检查更新");
+  assert.equal(els["#settingsUpdateBadge"].classList.contains("hidden"), true);
+});
+
+test("全局设置提供全量数据迁移导出与导入入口及 AES-256 迁移密码弹窗", () => {
+  const curMain = readFileSync(fileURLToPath(new URL("../src/main.js", import.meta.url)), "utf8");
+  const curLayout = readFileSync(fileURLToPath(new URL("../src/layout.css", import.meta.url)), "utf8");
+
+  assert.match(curMain, /<article class="security-settings">[\s\S]*<\/article><article class="migration-settings">[\s\S]*id="exportMigrationBtn"[\s\S]*id="importMigrationBtn"[\s\S]*<\/article>/);
+  assert.match(curMain, /id="migrationModal"[\s\S]*id="migrationForm"[\s\S]*id="migrationPassword"[\s\S]*id="migrationPasswordConfirm"/);
+  assert.match(curMain, /api\(\)\.ExportMigrationArchive\(/);
+  assert.match(curMain, /api\(\)\.ImportMigrationArchive\(/);
+  assert.doesNotMatch(curLayout, /\.security-settings,\s*\.ai-preset-settings\s*\{\s*grid-column:\s*1\s*\/\s*-1/);
+  assert.match(curLayout, /\.migration-settings\s*\{\s*display:\s*flex;\s*flex-direction:\s*column;/);
+});

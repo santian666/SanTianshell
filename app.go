@@ -26,6 +26,7 @@ import (
 
 	"santianshell/internal/aiagent"
 	"santianshell/internal/filedialog"
+	nodemodecore "santianshell/internal/nodemode/core"
 	"santianshell/internal/rdp"
 	"santianshell/internal/remote"
 	"santianshell/internal/sshprompt"
@@ -37,7 +38,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const appVersion = "0.1.76"
+const appVersion = "0.1.77"
 
 const (
 	maxAIModelsResponseSize  = 2 << 20
@@ -212,6 +213,10 @@ type App struct {
 	lifecycleCtx         context.Context
 	lifecycleCancel      context.CancelFunc
 	nodeDataCleanup      func(string, string) error
+	nodeDataExport       func() (nodemodecore.PortableNodeData, error)
+	nodeDataImport       func(nodemodecore.PortableNodeData, map[string]string) error
+	nodeDataReconcile    func([]string, []string) error
+	sshKeysRestoreDir    string
 	updateManager        *AppUpdateManager
 	shuttingDown         atomic.Bool
 }

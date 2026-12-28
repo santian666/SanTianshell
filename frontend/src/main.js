@@ -128,7 +128,7 @@ app.innerHTML = `
     <section class="card network-card"><div class="card-title"><b>网络</b><span id="networkState">未连接</span></div><div class="net-line up">↑ <b id="netUp">0 B/s</b></div><div class="net-line down">↓ <b id="netDown">0 B/s</b></div><div id="networkChart" class="chart"></div></section>
     <section class="card latency-card"><div class="card-title"><b>网络延迟</b><span id="latencyTarget">SSH 会话 RTT</span></div><div class="latency-values"><span id="latencyCurrent">—<small>本次</small></span><span id="packetLoss">—<small>丢包率</small></span><span id="latencyMin">—<small>Min</small></span><span id="latencyMax">—<small>Max</small></span></div><div id="latencyChart" class="mini-chart"></div></section>
     <section class="card disk-card"><div class="card-title"><b>磁盘</b><div><span id="diskUpdated">未连接</span><button id="refreshMonitor">刷新</button></div></div><div class="card-scroll"><table><thead><tr><th>路径</th><th>已用/大小</th></tr></thead><tbody id="diskRows"><tr><td colspan="2" class="placeholder">暂无数据</td></tr></tbody></table></div></section>
-    <div class="side-actions"><button id="hostTab">设置</button><button id="aboutBtn">关于</button></div>
+    <div class="side-actions"><button id="hostTab" type="button"><span class="host-tab-label">设置</span><span id="settingsBtnUpdateTag" class="btn-update-tag hidden">有更新</span></button><button id="aboutBtn">关于</button></div>
   </aside>
   <section class="center-work">
     <section class="terminal-panel">
@@ -165,7 +165,7 @@ app.innerHTML = `
 <div id="editorModal" class="modal hidden"><div class="dialog editor"><div class="editor-head"><h3 id="editorTitle">远程编辑</h3><span id="editorState">已同步</span></div><textarea id="editor"></textarea><div class="actions"><button id="downloadEdit" type="button">下载</button><button type="button" class="cancelEdit">关闭</button><button id="saveEdit" class="primary" type="button">保存并同步</button></div></div></div>
 <div id="aiModal" class="modal hidden"><form id="aiConfigForm" class="dialog ai-config"><h3 id="aiConfigTitle">新增 AI 供应商</h3><input type="hidden" id="providerId"><label>供应商名称<input id="providerName" placeholder="填写实际供应商名称"></label><label>兼容 OpenAI 的 API 地址<input id="endpoint" placeholder="https://example.com/v1"></label><label>API Key<div class="password-eye-box"><input id="apiKey" type="password"><button class="password-eye-btn" type="button" data-eye-target="apiKey" aria-label="查看 API Key" aria-pressed="false" title="点击查看完整 API Key"></button><button class="password-copy-btn" type="button" data-copy-target="apiKey" aria-label="复制 API Key" title="复制完整 API Key"></button></div></label><div class="ai-config-model"><div class="ai-config-model-head"><span>模型</span><button id="fetchProviderModels" type="button">获取 API 模型</button></div><select id="providerModelSelect" aria-label="选择已缓存模型"><option value="">暂无缓存模型</option></select><small id="modelCacheHint">获取后将随供应商配置自动缓存</small></div><label>权限<select id="mode"><option value="suggest">建议</option><option value="review">审核</option><option value="managed">托管</option></select></label><div class="actions"><button id="deleteProvider" class="hidden" type="button">删除</button><button type="button" class="cancelAI">取消</button><button class="primary">保存</button></div></form></div>
 <section id="aboutPage" class="about-page hidden"><div class="about-page-head"><div><h2>关于 SanTianShell</h2><span>Windows 桌面远程管理工具</span></div><button id="closeAbout">返回主机页面</button></div><div class="about-grid"><article><h3>软件信息</h3><dl><dt>软件版本</dt><dd id="aboutVersion">—</dd><dt>技术架构</dt><dd id="aboutFramework">—</dd><dt>运行平台</dt><dd id="aboutPlatform">—</dd><dt>Go 版本</dt><dd id="aboutGo">—</dd><dt>数据目录</dt><dd id="aboutDataDir">—</dd></dl></article><article><h3>日志与诊断</h3><p>如果遇到问题，您可以导出日志文件发送给开发者以帮助排查问题。</p><dl><dt>日志目录</dt><dd id="aboutLogDir">—</dd></dl><div class="about-actions"><button id="openLogs" class="primary">打开日志目录</button><button id="exportLogs">导出日志文件</button></div></article><article><h3>主要功能</h3><p>SSH、RDP、SFTP、远程编辑、系统监控、节点模式和 AI 辅助。</p><p><b>节点模式：</b>统一管理 VPS，支持 Sing-box 部署与状态维护、节点生成、代理检测、中转加速、流量查看及配置备份还原。</p><p>主机密码与 AI Key 使用当前 Windows 用户的 DPAPI 加密后保存在本机。</p></article></div></section>
-<section id="settingsPage" class="settings-page hidden"><div class="settings-head"><div><h2>全局设置</h2><span>下载、启动、AI 与安全</span></div><button id="closeSettings" class="primary">进入工作台</button></div><form id="globalSettingsForm" class="settings-grid"><article><h3>下载与启动</h3><label>下载保存路径<div class="directory-setting"><input id="downloadDirectory" readonly><button id="selectDownloadDirectory" type="button">选择文件夹</button></div></label><label class="setting-check"><input id="autoStartSetting" type="checkbox">开机自动启动 SanTianShell</label></article><article class="ai-settings"><div class="setting-card-head"><h3>AI 配置</h3><button id="manageAI" class="primary" type="button">新增供应商</button></div><div id="settingsAIProviders" class="settings-ai-providers"></div></article><article class="security-settings"><div class="security-heading"><h3>软件密保</h3><span id="securityStatus" class="security-status">未设置</span></div><p>用于启动解锁和导出验证。密保不保存明文，请妥善保管。</p><div class="security-options"><label class="setting-check"><input id="lockStartupSetting" type="checkbox">启动时要求解锁</label><label class="setting-check"><input id="protectExportSetting" type="checkbox">导出主机时再次验证</label></div><div id="securityPasswordFields" class="security-password-grid hidden"><label id="currentSecurityField">当前密保<div class="password-input"><input id="currentSecurityPassword" type="password" autocomplete="current-password"><button class="password-toggle" data-password-target="currentSecurityPassword" type="button" aria-pressed="false">显示</button></div></label><label id="newSecurityField">新密保<div class="password-input"><input id="newSecurityPassword" type="password" autocomplete="new-password" placeholder="8～128 个字符"><button class="password-toggle" data-password-target="newSecurityPassword" type="button" aria-pressed="false">显示</button></div></label><label id="confirmSecurityField">确认新密保<div class="password-input"><input id="confirmSecurityPassword" type="password" autocomplete="new-password"><button class="password-toggle" data-password-target="confirmSecurityPassword" type="button" aria-pressed="false">显示</button></div></label></div><small id="securityHint" class="security-hint">启用任一保护选项后设置密保。</small><div id="securityMessage" class="security-inline-message" role="status" aria-live="polite"></div></article><article class="ai-preset-settings"><h3>AI 附加偏好</h3><label><textarea id="aiPresetPrompt" spellcheck="false" placeholder="例如：回复更简洁，优先使用系统软件源"></textarea></label><small>这里只填写附加偏好，内置 AI 运维框架与安全规则始终生效；留空表示不添加偏好。</small></article><article class="update-settings"><div class="setting-card-head"><h3>软件更新</h3><span id="settingsAppVersion" class="security-status">v0.1.76</span></div><p>从 GitHub Releases 检查并下载最新纯净版本进行原地更新，不会影响本地主机、密钥和配置数据。</p><div class="update-actions-row"><button id="checkAppUpdateBtn" class="primary" type="button">检查更新</button><span id="appUpdateCheckHint" class="update-check-hint">点击检查是否有可用更新</span></div></article><footer><button class="primary">保存设置</button></footer></form></section>
+<section id="settingsPage" class="settings-page hidden"><div class="settings-head"><div><h2>全局设置</h2><span>下载、启动、更新、迁移、AI 与安全</span></div><button id="closeSettings" class="primary">进入工作台</button></div><form id="globalSettingsForm" class="settings-grid"><article class="download-startup-settings"><h3>下载与启动</h3><label>下载保存路径<div class="directory-setting"><input id="downloadDirectory" readonly><button id="selectDownloadDirectory" type="button">选择文件夹</button></div></label><label class="setting-check"><input id="autoStartSetting" type="checkbox">开机自动启动 SanTianShell</label><div class="inline-update-block"><div class="setting-card-head"><div class="inline-update-title"><h4>软件更新</h4><span id="settingsAppVersion" class="security-status">v0.1.77</span></div><span id="settingsUpdateBadge" class="update-new-pill hidden">有新版本</span></div><div class="update-actions-row"><button id="checkAppUpdateBtn" class="primary" type="button">检查更新</button><span id="appUpdateCheckHint" class="update-check-hint">原地纯净更新，保留本地主机、密钥和配置数据</span></div></div></article><article class="ai-settings"><div class="setting-card-head"><h3>AI 配置</h3><button id="manageAI" class="primary" type="button">新增供应商</button></div><div id="settingsAIProviders" class="settings-ai-providers"></div></article><article class="security-settings"><div class="security-heading"><h3>软件密保</h3><span id="securityStatus" class="security-status">未设置</span></div><p>用于启动解锁和导出验证。密保不保存明文，请妥善保管。</p><div class="security-options"><label class="setting-check"><input id="lockStartupSetting" type="checkbox">启动时要求解锁</label><label class="setting-check"><input id="protectExportSetting" type="checkbox">导出主机时再次验证</label></div><div id="securityPasswordFields" class="security-password-grid hidden"><label id="currentSecurityField">当前密保<div class="password-input"><input id="currentSecurityPassword" type="password" autocomplete="current-password"><button class="password-toggle" data-password-target="currentSecurityPassword" type="button" aria-pressed="false">显示</button></div></label><label id="newSecurityField">新密保<div class="password-input"><input id="newSecurityPassword" type="password" autocomplete="new-password" placeholder="8～128 个字符"><button class="password-toggle" data-password-target="newSecurityPassword" type="button" aria-pressed="false">显示</button></div></label><label id="confirmSecurityField">确认新密保<div class="password-input"><input id="confirmSecurityPassword" type="password" autocomplete="new-password"><button class="password-toggle" data-password-target="confirmSecurityPassword" type="button" aria-pressed="false">显示</button></div></label></div><small id="securityHint" class="security-hint">启用任一保护选项后设置密保。</small><div id="securityMessage" class="security-inline-message" role="status" aria-live="polite"></div></article><article class="migration-settings"><div class="security-heading"><h3>数据迁移</h3><span class="security-status">AES-256 加密</span></div><p>换新电脑时一键打包全部主机密码、外部 SSH 私钥、凭证库、AI 配置、节点模式、中转设置与历史备份，跨电脑 1:1 无损还原。</p><div class="migration-actions"><button id="exportMigrationBtn" class="primary" type="button">导出迁移包</button><button id="importMigrationBtn" type="button">导入迁移包</button></div></article><article class="ai-preset-settings"><h3>AI 附加偏好</h3><label><textarea id="aiPresetPrompt" spellcheck="false" placeholder="例如：回复更简洁，优先使用系统软件源"></textarea></label><small>这里只填写附加偏好，内置 AI 运维框架与安全规则始终生效；留空表示不添加偏好。</small></article><footer><button class="primary">保存设置</button></footer></form></section>
 <div id="unlockModal" class="modal hidden"><form id="unlockForm" class="dialog unlock-dialog"><h3>SanTianShell 已锁定</h3><p>请输入软件密保后继续。</p><label for="unlockPassword">软件密保</label><div class="password-input"><input id="unlockPassword" type="password" autocomplete="current-password" required><button class="password-toggle" data-password-target="unlockPassword" type="button" aria-pressed="false">显示</button></div><div id="unlockError" class="unlock-error" role="alert" aria-live="assertive"></div><div class="actions"><button id="unlockSubmit" class="primary">解锁</button></div></form></div>
 <div id="quickCommandModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="quickCommandTitle"><form id="quickCommandForm" class="dialog quick-command-dialog"><h3 id="quickCommandTitle">添加快捷命令</h3><input id="quickCommandId" type="hidden"><input id="quickCommandType" type="hidden" value="single"><label>名称<input id="quickCommandName" maxlength="64" required placeholder="输入快捷命令名称"></label><label id="singleCommandField">命令<textarea id="quickCommandValue" maxlength="65536" spellcheck="false" placeholder="输入要执行的命令"></textarea></label><div id="queueCommandField" class="queue-command-field hidden"><div><b>队列步骤</b><button id="addQueueStep" type="button">＋ 添加步骤</button></div><div id="queueSteps"></div><div class="queue-run-options"><label>单步超时（秒）<input id="queueTimeout" type="number" min="1" max="3600" value="300"></label><label>失败重试<select id="queueRetries"><option value="0">不重试</option><option value="1">1 次</option><option value="2">2 次</option><option value="3">3 次</option></select></label></div><small>按 Enter 新增下一步；每台主机完成当前步骤后再进入下一步，仅明确的非零退出码会按设置重试。</small></div><div class="actions"><button id="deleteQuickCommand" class="danger hidden" type="button">删除</button><button id="cancelQuickCommand" type="button">取消</button><button id="saveQuickCommand" class="primary">保存</button></div></form></div>
 <div id="fileContextMenu" class="file-context-menu hidden"><button data-action="open">打开</button><button data-action="edit">编辑</button><button data-action="download">下载</button><hr><button data-action="newFile">新建文件</button><button data-action="newDir">新建文件夹</button><button data-action="upload">上传</button><hr><button data-action="rename">重命名</button><button data-action="chmod">修改权限</button><button data-action="copyPath">复制路径</button><button data-action="refresh">刷新</button><hr><button data-action="delete" class="danger">删除</button></div>
@@ -175,6 +175,7 @@ app.innerHTML = `
 <div id="splitTerminalModal" class="modal split-terminal-modal hidden"><form id="splitTerminalForm" class="dialog split-terminal-dialog"><h3>选择第二台 SSH</h3><label>已连接主机<select id="splitTerminalHost"></select></label><small>终端固定为两列等宽；点击任一终端即可切换该主机的监控和文件。</small><div class="actions"><button id="cancelSplitTerminal" type="button">取消</button><button class="primary" type="submit">开始分屏</button></div></form></div>
 <div id="portForwardModal" class="modal port-forward-modal hidden"><form id="portForwardForm" class="dialog port-forward-dialog"><header><div><h3>SSH 隧道</h3><small>本地、远程和动态 SOCKS 转发</small></div><button id="closePortForward" type="button" title="关闭" aria-label="关闭">×</button></header><div class="port-forward-form-grid"><label><span>SSH 主机</span><select id="portForwardHost"></select></label><label><span>转发类型</span><select id="portForwardKind"><option value="local">本地转发</option><option value="remote">远程转发</option><option value="dynamic">动态 SOCKS</option></select></label><label><span>监听地址</span><input id="portForwardListenHost" value="127.0.0.1" spellcheck="false"></label><label><span>监听端口</span><input id="portForwardListenPort" type="number" min="0" max="65535" value="0"></label><label class="port-forward-target"><span>目标地址</span><input id="portForwardTargetHost" value="127.0.0.1" spellcheck="false"></label><label class="port-forward-target"><span>目标端口</span><input id="portForwardTargetPort" type="number" min="0" max="65535" value="0"></label></div><small id="portForwardHint">本机监听后，经 SSH 访问远端目标。</small><div class="port-forward-start"><span id="portForwardStatus" role="status" aria-live="polite"></span><button id="startPortForward" class="primary" type="submit">启动转发</button></div><section class="port-forward-running"><header><b>当前转发</b><button id="refreshPortForwards" type="button">刷新</button></header><div id="portForwardList"><div class="port-forward-empty">暂无运行中的转发</div></div></section></form></div>
 <div id="appUpdateModal" class="modal hidden"><section class="dialog app-update-dialog" role="dialog" aria-modal="true" aria-labelledby="appUpdateTitle"><header><div><h3 id="appUpdateTitle">发现新版本</h3><small>SanTianShell 纯净版在线更新</small></div><button id="closeAppUpdateBtn" type="button" title="关闭" aria-label="关闭">×</button></header><div class="app-update-version-row"><span id="appUpdateCurVer">v0.1.35</span><span class="app-update-arrow">→</span><span id="appUpdateNewVer" class="app-update-new-ver">v0.1.36</span></div><pre id="appUpdateNotes" class="app-update-notes">暂无更新说明</pre><div id="appUpdateProgressBox" class="app-update-progress-box hidden"><div class="app-update-progress-status"><span id="appUpdateStatusText">准备下载更新包...</span><span id="appUpdatePercentText">0%</span></div><div class="app-update-progress-bar-bg"><div id="appUpdateProgressBar" class="app-update-progress-bar" style="width:0%"></div></div></div><div class="actions"><button id="cancelAppUpdateBtn" type="button">暂不更新</button><button id="confirmAppUpdateBtn" class="primary" type="button">立即更新</button></div></section></div>
+<div id="migrationModal" class="modal hidden"><form id="migrationForm" class="dialog migration-dialog" role="dialog" aria-modal="true" aria-labelledby="migrationModalTitle"><header><div><h3 id="migrationModalTitle">导出全量迁移备份</h3><small id="migrationModalSubtitle">AES-256 强制加密迁移包（.stsbak）</small></div><button id="closeMigrationModalBtn" type="button" title="关闭" aria-label="关闭">×</button></header><p id="migrationModalDesc" class="migration-desc"></p><div id="migrationFileBox" class="migration-file-pill hidden"></div><label id="migrationSecurityField" class="hidden">软件密保密码（已开启导出保护）<div class="password-input"><input id="migrationSecurityPassword" type="password" autocomplete="current-password" placeholder="输入当前软件密保密码"><button class="password-toggle" data-password-target="migrationSecurityPassword" type="button" aria-pressed="false">显示</button></div></label><label><span id="migrationPasswordLabel">设置迁移加密密码（6～128 位）</span><div class="password-input"><input id="migrationPassword" type="password" autocomplete="new-password" placeholder="请设置至少 6 位迁移密码并妥善牢记"><button class="password-toggle" data-password-target="migrationPassword" type="button" aria-pressed="false">显示</button></div></label><label id="migrationConfirmField">确认迁移加密密码<div class="password-input"><input id="migrationPasswordConfirm" type="password" autocomplete="new-password" placeholder="再次输入迁移加密密码"><button class="password-toggle" data-password-target="migrationPasswordConfirm" type="button" aria-pressed="false">显示</button></div></label><div id="migrationErrorMsg" class="migration-error" role="alert"></div><div class="actions"><button id="cancelMigrationBtn" type="button">取消</button><button id="submitMigrationBtn" class="primary" type="submit">选择保存路径并导出</button></div></form></div>
 <div id="toast"></div>`;
 
 const $ = (s) => document.querySelector(s);
@@ -3142,6 +3143,7 @@ async function loadApp() {
   checkAllHostLatencies();
   loadShellVPS();
   showHostListPage(false);
+  scheduleSilentAppUpdateChecks();
 }
 function resolveVPSHostBinding(vps, hosts = []) {
   const alias = String(vps?.alias || vps?.id || "").trim();
@@ -3762,6 +3764,10 @@ async function openSettings() {
   );
   updateSecurityUI();
   renderSettingsAI();
+  applyAppUpdateIndicator(appUpdateState.availableInfo);
+  if (!appUpdateState.lastCheckedAt || Date.now() - appUpdateState.lastCheckedAt > 15 * 60 * 1000) {
+    void checkAppUpdateSilently();
+  }
 }
 function renderHosts() {
   const previousScroll = $("#hostList")?.querySelector(".host-list-scroll");
@@ -8830,16 +8836,90 @@ queueRuntimeEvent("app-update-progress", (data) => {
     statusText.textContent = data.message;
   }
 });
+const appUpdateState = {
+  availableInfo: null,
+  checking: false,
+  lastCheckedAt: 0,
+  timerStarted: false,
+};
+
+function applyAppUpdateIndicator(info) {
+  const hasUpdate = Boolean(info?.available && info?.latestVersion);
+  appUpdateState.availableInfo = hasUpdate ? info : null;
+  const rawLatest = hasUpdate ? String(info.latestVersion).replace(/^v/i, "") : "";
+  const latestVer = rawLatest ? `v${rawLatest}` : "";
+
+  const settingsBtn = $("#hostTab");
+  const settingsTag = $("#settingsBtnUpdateTag");
+  if (settingsBtn) {
+    settingsBtn.classList.toggle("has-update", hasUpdate);
+    settingsBtn.title = hasUpdate ? `发现新版本 ${latestVer}，点击打开设置更新` : "";
+  }
+  if (settingsTag) {
+    settingsTag.classList.toggle("hidden", !hasUpdate);
+  }
+
+  const updateBtn = $("#checkAppUpdateBtn");
+  const updateBadge = $("#settingsUpdateBadge");
+  const hint = $("#appUpdateCheckHint");
+  if (updateBtn && !updateBtn.disabled) {
+    updateBtn.classList.toggle("has-update", hasUpdate);
+    updateBtn.textContent = hasUpdate ? `有新版本 ${latestVer}` : "检查更新";
+  }
+  if (updateBadge) {
+    updateBadge.classList.toggle("hidden", !hasUpdate);
+    updateBadge.textContent = hasUpdate ? `可更新 ${latestVer}` : "有新版本";
+  }
+  if (hint && hasUpdate) {
+    hint.classList.add("has-update");
+    hint.textContent = `发现新版本 ${latestVer}，点击按钮即可原地更新`;
+  } else if (hint) {
+    hint.classList.remove("has-update");
+  }
+}
+
+async function checkAppUpdateSilently() {
+  if (appUpdateState.checking || typeof api()?.CheckAppUpdate !== "function") return null;
+  appUpdateState.checking = true;
+  try {
+    const info = await api().CheckAppUpdate();
+    appUpdateState.lastCheckedAt = Date.now();
+    applyAppUpdateIndicator(info);
+    return info;
+  } catch {
+    return null;
+  } finally {
+    appUpdateState.checking = false;
+  }
+}
+
+function scheduleSilentAppUpdateChecks() {
+  if (appUpdateState.timerStarted) return;
+  appUpdateState.timerStarted = true;
+  window.setTimeout(() => {
+    void checkAppUpdateSilently();
+  }, 1500);
+  window.setInterval(() => {
+    void checkAppUpdateSilently();
+  }, 2 * 60 * 60 * 1000);
+}
+
 $("#checkAppUpdateBtn").onclick = async () => {
+  if (appUpdateState.availableInfo?.available) {
+    showAppUpdateDialog(appUpdateState.availableInfo);
+    return;
+  }
   const btn = $("#checkAppUpdateBtn");
   const hint = $("#appUpdateCheckHint");
   btn.disabled = true;
   btn.textContent = "检查中...";
+  hint.classList.remove("has-update");
   hint.textContent = "正在连接 GitHub Releases 检查最新版本...";
   try {
     const info = await api().CheckAppUpdate();
+    appUpdateState.lastCheckedAt = Date.now();
+    applyAppUpdateIndicator(info);
     if (info?.available) {
-      hint.textContent = `发现新版本 ${info.latestVersion}`;
       showAppUpdateDialog(info);
     } else {
       const cur = String(info?.currentVersion || "").replace(/^v/i, "");
@@ -8852,7 +8932,206 @@ $("#checkAppUpdateBtn").onclick = async () => {
     toast(`检查更新失败：${msg}`, true);
   } finally {
     btn.disabled = false;
-    btn.textContent = "检查更新";
+    applyAppUpdateIndicator(appUpdateState.availableInfo);
+  }
+};
+
+const migrationUIState = {
+  mode: "export",
+  importFilePath: "",
+  busy: false,
+};
+
+function closeMigrationModal() {
+  if (migrationUIState.busy) return;
+  $("#migrationModal")?.classList.add("hidden");
+  $("#migrationPassword").value = "";
+  $("#migrationPasswordConfirm").value = "";
+  $("#migrationSecurityPassword").value = "";
+  $("#migrationErrorMsg").textContent = "";
+  resetPasswordVisibility("migrationPassword", "migrationPasswordConfirm", "migrationSecurityPassword");
+}
+
+function openMigrationExportModal() {
+  migrationUIState.mode = "export";
+  migrationUIState.importFilePath = "";
+  const needSecurity = Boolean(state.securityBaseline?.configured && state.securityBaseline?.protectExport);
+  $("#migrationModalTitle").textContent = "导出全量迁移备份";
+  $("#migrationModalSubtitle").textContent = "AES-256 强制加密 · 跨电脑 1:1 完整备份";
+  $("#migrationModalDesc").textContent = "将打包全部主机与密码、外部 SSH 私钥文件、凭证库、AI 配置、节点模式、中转设置及历史备份。请牢记迁移密码，新电脑导入时需使用该密码解密。";
+  $("#migrationFileBox").classList.add("hidden");
+  $("#migrationFileBox").textContent = "";
+  $("#migrationSecurityField").classList.toggle("hidden", !needSecurity);
+  $("#migrationPasswordLabel").textContent = "设置迁移加密密码（6～128 个字符）";
+  $("#migrationPassword").placeholder = "请设置至少 6 位迁移加密密码";
+  $("#migrationConfirmField").classList.remove("hidden");
+  $("#migrationPassword").value = "";
+  $("#migrationPasswordConfirm").value = "";
+  $("#migrationSecurityPassword").value = "";
+  $("#migrationErrorMsg").textContent = "";
+  $("#submitMigrationBtn").textContent = "下一步：选择位置并导出";
+  resetPasswordVisibility("migrationPassword", "migrationPasswordConfirm", "migrationSecurityPassword");
+  $("#migrationModal").classList.remove("hidden");
+  setTimeout(() => {
+    (needSecurity ? $("#migrationSecurityPassword") : $("#migrationPassword"))?.focus();
+  }, 20);
+}
+
+async function startMigrationImportFlow() {
+  if (migrationUIState.busy) return;
+  let picked = "";
+  try {
+    picked = await api().PickMigrationImportFile();
+  } catch (err) {
+    toast(`选择迁移包失败：${String(err?.message || err)}`, true);
+    return;
+  }
+  if (!picked) return;
+
+  migrationUIState.mode = "import";
+  migrationUIState.importFilePath = picked;
+  const fileName = picked.split(/[\\/]/).pop() || picked;
+  $("#migrationModalTitle").textContent = "导入全量迁移备份";
+  $("#migrationModalSubtitle").textContent = "解密并自动重加密至当前电脑";
+  $("#migrationModalDesc").textContent = "导入将 1:1 覆盖还原全部主机、SSH 私钥、凭证库、AI 配置、节点模式与历史备份（导入前会自动留存当前电脑旧配置备份）。";
+  $("#migrationFileBox").textContent = `已选文件：${fileName}`;
+  $("#migrationFileBox").title = picked;
+  $("#migrationFileBox").classList.remove("hidden");
+  $("#migrationSecurityField").classList.add("hidden");
+  $("#migrationPasswordLabel").textContent = "输入迁移解密密码";
+  $("#migrationPassword").placeholder = "输入导出该迁移包时设置的密码";
+  $("#migrationConfirmField").classList.add("hidden");
+  $("#migrationPassword").value = "";
+  $("#migrationPasswordConfirm").value = "";
+  $("#migrationSecurityPassword").value = "";
+  $("#migrationErrorMsg").textContent = "";
+  $("#submitMigrationBtn").textContent = "验证并 1:1 还原";
+  resetPasswordVisibility("migrationPassword", "migrationPasswordConfirm", "migrationSecurityPassword");
+  $("#migrationModal").classList.remove("hidden");
+  setTimeout(() => $("#migrationPassword")?.focus(), 20);
+}
+
+function formatMigrationSummaryMessage(prefix, summary) {
+  const parts = [
+    `${summary?.hostCount ?? 0} 台主机`,
+    `${summary?.nodeCount ?? 0} 个节点`,
+  ];
+  if (summary?.credentialCount) parts.push(`${summary.credentialCount} 条凭证`);
+  if (summary?.aiProviderCount) parts.push(`${summary.aiProviderCount} 个 AI 供应商`);
+  if (summary?.backupCount) parts.push(`${summary.backupCount} 份历史备份`);
+  if (summary?.sshKeyCount) parts.push(`${summary.sshKeyCount} 个 SSH 私钥`);
+  return `${prefix}（${parts.join("、")}）`;
+}
+
+$("#exportMigrationBtn").onclick = () => openMigrationExportModal();
+$("#importMigrationBtn").onclick = () => {
+  startMigrationImportFlow().catch((err) => toast(String(err), true));
+};
+$("#closeMigrationModalBtn").onclick = () => closeMigrationModal();
+$("#cancelMigrationBtn").onclick = () => closeMigrationModal();
+
+$("#migrationForm").onsubmit = async (event) => {
+  event.preventDefault();
+  if (migrationUIState.busy) return;
+  const errEl = $("#migrationErrorMsg");
+  errEl.textContent = "";
+
+  const pwd = $("#migrationPassword").value;
+  const pwdLen = Array.from(pwd).length;
+  if (migrationUIState.mode === "export") {
+    const needSecurity = Boolean(state.securityBaseline?.configured && state.securityBaseline?.protectExport);
+    const secPwd = $("#migrationSecurityPassword").value;
+    if (needSecurity && !secPwd) {
+      errEl.textContent = "请输入当前软件密保密码";
+      $("#migrationSecurityPassword").focus();
+      return;
+    }
+    if (pwdLen < 6 || pwdLen > 128) {
+      errEl.textContent = "迁移加密密码长度需为 6～128 个字符";
+      $("#migrationPassword").focus();
+      return;
+    }
+    if (pwd !== $("#migrationPasswordConfirm").value) {
+      errEl.textContent = "两次输入的迁移加密密码不一致";
+      $("#migrationPasswordConfirm").focus();
+      return;
+    }
+    let savePath = "";
+    try {
+      savePath = await api().PickMigrationExportFile();
+    } catch (err) {
+      errEl.textContent = String(err?.message || err);
+      return;
+    }
+    if (!savePath) return;
+
+    migrationUIState.busy = true;
+    const submitBtn = $("#submitMigrationBtn");
+    const cancelBtn = $("#cancelMigrationBtn");
+    const closeBtn = $("#closeMigrationModalBtn");
+    submitBtn.disabled = true;
+    cancelBtn.disabled = true;
+    closeBtn.disabled = true;
+    submitBtn.textContent = "正在加密打包导出...";
+    try {
+      const summary = await api().ExportMigrationArchive(savePath, pwd, secPwd);
+      migrationUIState.busy = false;
+      closeMigrationModal();
+      toast(formatMigrationSummaryMessage("全量迁移包导出成功", summary));
+    } catch (err) {
+      errEl.textContent = String(err?.message || err || "导出失败");
+    } finally {
+      migrationUIState.busy = false;
+      submitBtn.disabled = false;
+      cancelBtn.disabled = false;
+      closeBtn.disabled = false;
+      submitBtn.textContent = "下一步：选择位置并导出";
+    }
+    return;
+  }
+
+  // Import mode
+  if (!pwd) {
+    errEl.textContent = "请输入迁移解密密码";
+    $("#migrationPassword").focus();
+    return;
+  }
+  migrationUIState.busy = true;
+  const submitBtn = $("#submitMigrationBtn");
+  const cancelBtn = $("#cancelMigrationBtn");
+  const closeBtn = $("#closeMigrationModalBtn");
+  submitBtn.disabled = true;
+  cancelBtn.disabled = true;
+  closeBtn.disabled = true;
+  submitBtn.textContent = "正在解密并 1:1 还原...";
+  try {
+    const summary = await api().ImportMigrationArchive(migrationUIState.importFilePath, pwd);
+    const [freshSettings, pubSettings] = await Promise.all([
+      api().GetSettings(),
+      api().GetPublicSettings(),
+    ]);
+    replaceSettings(freshSettings);
+    applyTheme(pubSettings.theme || freshSettings.theme || "dark", false);
+    fillAI();
+    renderSessionTabs();
+    renderHosts();
+    detectHostCountries();
+    loadShellVPS();
+    const nodeFrameWin = $("#nodeModeFrame")?.contentWindow;
+    nodeFrameWin?.markNodeModeDirty?.();
+    void nodeFrameWin?.refreshNodeMode?.(true);
+    migrationUIState.busy = false;
+    closeMigrationModal();
+    await openSettings();
+    toast(formatMigrationSummaryMessage("全量数据 1:1 还原成功", summary));
+  } catch (err) {
+    errEl.textContent = String(err?.message || err || "导入还原失败");
+  } finally {
+    migrationUIState.busy = false;
+    submitBtn.disabled = false;
+    cancelBtn.disabled = false;
+    closeBtn.disabled = false;
+    submitBtn.textContent = "验证并 1:1 还原";
   }
 };
 init().catch((e) => toast(String(e), true));

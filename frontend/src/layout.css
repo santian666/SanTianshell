@@ -520,6 +520,35 @@ main.ai-collapsed .ai-toggle {
 
 .side-actions button {
   width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+#hostTab.has-update {
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+:root[data-theme="dark"] #hostTab.has-update {
+  border-color: rgba(248, 113, 113, 0.65);
+  background: rgba(127, 29, 29, 0.18);
+  color: #fecaca;
+}
+
+.btn-update-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(239, 68, 68, 0.38);
 }
 
 .about-dialog p {
@@ -595,7 +624,7 @@ main.ai-collapsed .ai-toggle {
   .about-page,.settings-page{left:200px}
   .monitor-side{font-size:11px}.file-content{grid-template-columns:125px minmax(0,1fr)}
   .ai-toggle{right:252px}.card th,.card td{padding-left:5px;padding-right:5px}
-  .settings-grid,.about-grid{grid-template-columns:1fr}.security-settings,.about-grid article:last-child{grid-column:1}
+  .settings-grid,.about-grid{grid-template-columns:1fr}.ai-preset-settings,.about-grid article:last-child{grid-column:1}
 }
 
 /* 小屏幕统一缩放时恢复设计基准布局，避免局部媒体规则破坏比例。 */
@@ -608,7 +637,7 @@ html.ui-scaled .monitor-side{font-size:12px}
 html.ui-scaled .ai-toggle{right:322px}
 html.ui-scaled main.ai-collapsed .ai-toggle{right:0}
 html.ui-scaled .settings-grid,html.ui-scaled .about-grid{grid-template-columns:1fr 1fr}
-html.ui-scaled .security-settings,html.ui-scaled .about-grid article:last-child{grid-column:1/-1}
+html.ui-scaled .ai-preset-settings,html.ui-scaled .about-grid article:last-child{grid-column:1/-1}
 
 /* 主机管理页只替换左侧监控栏右边的工作区。 */
 .host-page-tools{grid-template-columns:minmax(240px,1fr) 64px 140px 120px 90px 90px}
@@ -721,10 +750,10 @@ html.ui-scaled .security-settings,html.ui-scaled .about-grid article:last-child{
 
 .process-card table{table-layout:fixed}.process-card th:nth-child(1),.process-card td:nth-child(1){width:62px}.process-card th:nth-child(2),.process-card td:nth-child(2),.process-card th:nth-child(3),.process-card td:nth-child(3){width:48px}.process-card td:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-.settings-page{position:fixed;z-index:16;inset:32px 0 0 260px;padding:18px 20px;background:#edf1f6;overflow:auto}.settings-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}.settings-head h2{margin:0 0 5px}.settings-head span{color:#64748b}.settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.settings-grid article{padding:18px;background:#fff;border:1px solid #d8e0ea;border-radius:8px}.settings-grid h3{margin:0 0 15px}.settings-grid p{color:#64748b;line-height:1.6}.settings-grid label:not(.setting-check){display:grid;gap:6px;margin-bottom:14px}.setting-check{display:flex;align-items:center;gap:8px;margin:12px 0}.setting-check input{width:15px;height:15px}.security-settings,.ai-preset-settings{grid-column:1/-1}.ai-preset-settings label{margin-bottom:7px!important}.ai-preset-settings textarea{display:block;width:100%;height:150px;min-height:96px;max-height:320px;resize:vertical;overflow:auto;line-height:1.55;font-family:Consolas,"Microsoft YaHei Mono",monospace}.ai-preset-settings small{display:block;color:#64748b}.settings-grid footer{grid-column:1/-1;display:flex;justify-content:flex-end}.unlock-dialog{width:380px}.unlock-dialog p{color:#64748b}.unlock-dialog>input{width:100%}
+.settings-page{position:fixed;z-index:16;inset:32px 0 0 260px;padding:18px 20px;background:#edf1f6;overflow:auto}.settings-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}.settings-head h2{margin:0 0 5px}.settings-head span{color:#64748b}.settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.settings-grid article{padding:18px;background:#fff;border:1px solid #d8e0ea;border-radius:8px}.settings-grid h3{margin:0 0 15px}.settings-grid p{color:#64748b;line-height:1.6}.settings-grid label:not(.setting-check){display:grid;gap:6px;margin-bottom:14px}.setting-check{display:flex;align-items:center;gap:8px;margin:12px 0}.setting-check input{width:15px;height:15px}.ai-preset-settings{grid-column:1/-1}.ai-preset-settings label{margin-bottom:7px!important}.ai-preset-settings textarea{display:block;width:100%;height:150px;min-height:96px;max-height:320px;resize:vertical;overflow:auto;line-height:1.55;font-family:Consolas,"Microsoft YaHei Mono",monospace}.ai-preset-settings small{display:block;color:#64748b}.settings-grid footer{grid-column:1/-1;display:flex;justify-content:flex-end}.unlock-dialog{width:380px}.unlock-dialog p{color:#64748b}.unlock-dialog>input{width:100%}
 .directory-setting{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px}.directory-setting input{min-width:0}.directory-setting button{white-space:nowrap}
 .setting-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}.settings-grid .setting-card-head h3{margin:0}.setting-card-head button{flex:none}.ai-settings{display:flex;flex-direction:column;min-height:210px}.settings-ai-providers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(4,40px);gap:8px;align-content:start}.settings-provider{height:40px;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;padding:4px 5px 4px 11px;color:#314158;background:#fff;border:1px solid #d5dee9;border-radius:7px}.settings-provider-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.settings-provider-actions{display:flex;align-items:center;gap:4px}.settings-provider-actions button{height:28px;padding:0 9px;border-radius:5px;font-size:11px}.settings-provider-use{color:#1268b3;background:#f4f9ff;border-color:#a9ccec}.settings-provider.current{color:#167a45;background:#e9f8ef;border-color:#82c99f}.settings-provider.current .settings-provider-use{color:#fff;background:#26945b;border-color:#26945b}.settings-provider-use:disabled{cursor:default;opacity:1}.settings-ai-empty{grid-column:1/-1;grid-row:1/-1;display:grid;place-items:center;color:#8a96a6;border:1px dashed #ccd5e0;border-radius:6px}
-.security-heading{display:flex;align-items:center;gap:9px;margin-bottom:7px}.settings-grid .security-heading h3{margin:0}.security-status{padding:2px 8px;color:#69778a;background:#eef2f6;border:1px solid #d4dce6;border-radius:10px;font-size:11px;line-height:18px}.security-status.configured{color:#167a45;background:#e9f8ef;border-color:#82c99f}.security-settings>p{margin:0 0 8px}.security-options{display:flex;align-items:center;gap:24px}.security-options .setting-check{margin:7px 0}.security-password-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px;margin-top:9px}.security-password-grid.no-current{grid-template-columns:repeat(2,minmax(0,1fr))}.security-password-grid.current-only{grid-template-columns:minmax(220px,420px)}.settings-grid .security-password-grid label{min-width:0;margin-bottom:0}.password-input{display:grid;grid-template-columns:minmax(0,1fr) 54px;gap:5px;min-width:0}.password-input input{width:100%;min-width:0}.password-toggle{width:54px;padding:0 7px;color:#4f637b}.security-hint{display:block;margin-top:8px;color:#718095}.security-inline-message{min-height:17px;margin-top:4px;color:#2f855a;font-size:11px;line-height:17px}.security-inline-message.bad{color:#b42318}.unlock-dialog{width:min(380px,calc(100vw - 28px));max-width:100%;padding:20px}.unlock-dialog p{margin:0 0 15px}.unlock-dialog>label{display:block;margin:0 0 6px;color:#59677a}.unlock-dialog .password-input{width:100%}.unlock-error{min-height:20px;padding-top:5px;color:#b42318;font-size:11px;line-height:15px}.unlock-dialog .actions{margin-top:4px}.unlock-dialog button:disabled,.settings-grid footer button:disabled{cursor:default;opacity:.65}
+.security-heading{display:flex;align-items:center;gap:9px;margin-bottom:7px}.settings-grid .security-heading h3{margin:0}.security-status{padding:2px 8px;color:#69778a;background:#eef2f6;border:1px solid #d4dce6;border-radius:10px;font-size:11px;line-height:18px}.security-status.configured{color:#167a45;background:#e9f8ef;border-color:#82c99f}.security-settings>p{margin:0 0 8px}.security-options{display:flex;align-items:center;gap:18px;flex-wrap:wrap}.security-options .setting-check{margin:7px 0}.security-password-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px 12px;margin-top:9px}.security-password-grid.no-current{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}.security-password-grid.current-only{grid-template-columns:minmax(220px,420px)}.settings-grid .security-password-grid label{min-width:0;margin-bottom:0}.password-input{display:grid;grid-template-columns:minmax(0,1fr) 54px;gap:5px;min-width:0}.password-input input{width:100%;min-width:0}.password-toggle{width:54px;padding:0 7px;color:#4f637b}.security-hint{display:block;margin-top:8px;color:#718095}.security-inline-message{min-height:17px;margin-top:4px;color:#2f855a;font-size:11px;line-height:17px}.security-inline-message.bad{color:#b42318}.unlock-dialog{width:min(380px,calc(100vw - 28px));max-width:100%;padding:20px}.unlock-dialog p{margin:0 0 15px}.unlock-dialog>label{display:block;margin:0 0 6px;color:#59677a}.unlock-dialog .password-input{width:100%}.unlock-error{min-height:20px;padding-top:5px;color:#b42318;font-size:11px;line-height:15px}.unlock-dialog .actions{margin-top:4px}.unlock-dialog button:disabled,.settings-grid footer button:disabled{cursor:default;opacity:.65}
 
 .host-page,.about-page,.settings-page{left:260px;padding:7px;border-left:1px solid #dce3ec;background:#edf1f6}
 .host-page-head,.about-page-head,.settings-head{margin:0 0 7px}
@@ -2534,14 +2563,52 @@ html.ui-scaled .security-settings,html.ui-scaled .about-grid article:last-child{
   font: 11px/1.45 Consolas, "Microsoft YaHei Mono", monospace;
   color: #e2e8f0;
 }
-.update-settings {
-  grid-column: 1 / -1;
+.download-startup-settings {
+  display: flex;
+  flex-direction: column;
 }
-.update-settings p {
-  margin: 0 0 12px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.5;
+.inline-update-block {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid #e2e8f0;
+}
+:root[data-theme="dark"] .inline-update-block {
+  border-top-color: var(--border-subtle);
+}
+.inline-update-block .setting-card-head {
+  margin-bottom: 10px;
+}
+.inline-update-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.inline-update-title h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+.update-new-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  color: #fff;
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+  box-shadow: 0 2px 6px rgba(239, 68, 68, 0.32);
+}
+#checkAppUpdateBtn.has-update {
+  background: linear-gradient(135deg, #16a34a, #059669);
+  border-color: #34d399;
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.32);
+}
+#checkAppUpdateBtn.has-update:hover:not(:disabled) {
+  background: linear-gradient(135deg, #22c55e, #10b981);
+  border-color: #6ee7b7;
 }
 .update-actions-row {
   display: flex;
@@ -2550,12 +2617,98 @@ html.ui-scaled .security-settings,html.ui-scaled .about-grid article:last-child{
   flex-wrap: wrap;
 }
 .update-check-hint {
+  flex: 1 1 160px;
   min-width: 0;
   max-width: 100%;
   color: var(--text-secondary);
   font-size: 12px;
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+.update-check-hint.has-update {
+  color: #16a34a;
+  font-weight: 600;
+}
+:root[data-theme="dark"] .update-check-hint.has-update {
+  color: #4ade80;
+}
+.migration-settings {
+  display: flex;
+  flex-direction: column;
+}
+.migration-settings > p {
+  margin: 0 0 14px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.migration-actions {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.migration-dialog {
+  width: min(460px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  padding: 18px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.migration-dialog > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.migration-dialog > header h3 {
+  margin: 0;
+}
+.migration-dialog > header small {
+  color: var(--text-secondary);
+}
+.migration-dialog > header button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 18px;
+}
+.migration-desc {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.migration-file-pill {
+  padding: 8px 11px;
+  border-radius: 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  font: 12px/1.4 Consolas, "Microsoft YaHei Mono", monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.migration-dialog label {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+}
+.migration-error {
+  min-height: 16px;
+  color: #ef4444;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.migration-dialog > .actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .app-update-dialog {
   width: min(460px, calc(100vw - 32px));

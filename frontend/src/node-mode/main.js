@@ -101,6 +101,7 @@ const state = {
   vpsIndex: new Map(),
   nodeIndex: new Map(),
   nodeSearchIndex: new Map(),
+  outboundIpPeers: new Map(),
   exportingNodeDocs: new Set(),
   detailLogContent: "",
   detailLogFileName: "log.txt",
@@ -454,13 +455,37 @@ function matchesNodeOutboundFilter(node, searchBlob, queries) {
   return queries.some((q) => endpointMatchesSocks5Query(endpoint, searchBlob, q, isBatch));
 }
 
+function normalizeOutboundDuplicateKey(node) {
+  const ip = String(node?.outboundIp || "").trim().replace(/^\[|\]$/g, "").toLowerCase();
+  if (!ip || ip === "无" || ip === "direct" || ip === "-") return "";
+  return ip;
+}
+
+function formatOutboundCellTitle(fullOutbound, peers) {
+  if (!fullOutbound) return "无落地代理";
+  if (!Array.isArray(peers) || peers.length <= 1) return `点击复制：${fullOutbound}`;
+  const locations = peers
+    .slice(0, 6)
+    .map((p) => `${p.vpsAlias || "-"}${p.listenPort ? `:${p.listenPort}` : ""}`)
+    .join("、");
+  const more = peers.length > 6 ? ` 等 ${peers.length} 个` : "";
+  return `重复落地（共 ${peers.length} 个节点：${locations}${more}）｜点击复制：${fullOutbound}`;
+}
+
 function rebuildNodeIndex() {
   state.nodeIndex = new Map();
   state.nodeSearchIndex = new Map();
+  state.outboundIpPeers = new Map();
   state.nodes.forEach((node) => {
     const key = nodeKey(node);
     const fullOutbound = outboundFull(node);
     const hostPort = node.outboundIp && node.outboundPort ? `${node.outboundIp}:${node.outboundPort}` : "";
+    const dupKey = normalizeOutboundDuplicateKey(node);
+    if (dupKey) {
+      const list = state.outboundIpPeers.get(dupKey);
+      if (list) list.push(node);
+      else state.outboundIpPeers.set(dupKey, [node]);
+    }
     state.nodeIndex.set(key, node);
     state.nodeSearchIndex.set(key, [
       fullOutbound,
@@ -1868,6 +1893,13 @@ function renderNodes() {
     const outboundResult = state.nodeOutboundResults.get(key);
     const outboundStatus = outboundResult ? (outboundResult.success ? outboundResult.outbound_ip : outboundResult.message) : "未查询";
     const fullOutbound = outboundFull(node);
+    const dupKey = normalizeOutboundDuplicateKey(node);
+    const dupPeers = dupKey ? (state.outboundIpPeers.get(dupKey) || []) : [];
+    const isDuplicateOutbound = dupPeers.length > 1;
+    const outboundCellClass = fullOutbound
+      ? (isDuplicateOutbound ? "copy-cell duplicate-outbound" : "copy-cell")
+      : "muted";
+    const outboundCellTitle = formatOutboundCellTitle(fullOutbound, dupPeers);
     return `<tr>
       <td><input type="checkbox" class="node-select" data-key="${escapeHtml(key)}" ${checked}></td>
       <td title="${escapeHtml(node.vpsAlias)}">${escapeHtml(node.vpsAlias)}</td>
@@ -1877,7 +1909,7 @@ function renderNodes() {
       <td class="code">${escapeHtml(node.listenPort || "")}</td>
       <td>${escapeHtml(vps.domain || vps.address || "-")}</td>
       <td><button class="link-btn outbound-query" data-key="${escapeHtml(key)}">${escapeHtml(outboundStatus)}</button></td>
-      <td class="${fullOutbound ? "copy-cell" : "muted"}" data-copy="${escapeHtml(fullOutbound)}" title="${escapeHtml(fullOutbound ? `点击复制：${fullOutbound}` : "无落地代理")}">${escapeHtml(node.outboundIp || "无")}</td>
+      <td class="${outboundCellClass}" data-copy="${escapeHtml(fullOutbound)}" title="${escapeHtml(outboundCellTitle)}">${escapeHtml(node.outboundIp || "无")}</td>
       <td><div class="actions node-actions">
         <button class="btn small secondary" data-action="detail" data-key="${escapeHtml(key)}">详情</button>
         <button class="btn small success" data-action="copy" data-key="${escapeHtml(key)}">复制</button>

@@ -582,6 +582,16 @@ tbody tr:last-child td { border-bottom: 0; }
 .center { text-align: center; }
 .copy-cell { cursor: pointer; }
 .copy-cell:hover { color: var(--primary); text-decoration: underline; }
+.copy-cell.duplicate-outbound,
+.nodes-table td.duplicate-outbound {
+  color: var(--danger);
+  font-weight: 600;
+}
+.copy-cell.duplicate-outbound:hover,
+.nodes-table td.duplicate-outbound:hover {
+  color: #b91c1c;
+  text-decoration: underline;
+}
 .node-cell {
   word-break: break-all;
   font-family: Consolas, "Microsoft YaHei", monospace;
