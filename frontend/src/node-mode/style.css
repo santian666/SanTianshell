@@ -210,7 +210,7 @@ p {
   margin-bottom: 14px;
 }
 #nodesView .filter-card {
-  grid-template-columns: minmax(130px, 1.1fr) minmax(130px, 1fr) minmax(140px, 1.15fr) minmax(150px, 1.2fr) minmax(96px, 0.7fr) auto auto auto;
+  grid-template-columns: minmax(124px, 1.05fr) minmax(124px, 0.95fr) minmax(118px, 0.95fr) minmax(195px, 1.6fr) minmax(88px, 0.65fr) auto auto auto;
 }
 #deletedView .filter-card,
 .deleted-filter-card {
@@ -846,6 +846,120 @@ input::-ms-clear {
   color: #94a3b8;
   font-weight: 400;
   text-align: center;
+}
+.outbound-batch-combo {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  height: var(--control-h);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: #fff;
+}
+.outbound-batch-combo:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+.outbound-batch-combo > input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  height: 100%;
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding-right: 4px;
+}
+.outbound-clear-btn {
+  flex: 0 0 24px;
+  position: relative;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.outbound-batch-combo > input:placeholder-shown ~ .outbound-clear-btn {
+  display: none;
+}
+.outbound-clear-btn::before,
+.outbound-clear-btn::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 1.5px;
+  border-radius: 2px;
+  background: #94a3b8;
+}
+.outbound-clear-btn::before { transform: translate(-50%, -50%) rotate(45deg); }
+.outbound-clear-btn::after { transform: translate(-50%, -50%) rotate(-45deg); }
+.outbound-clear-btn:hover::before,
+.outbound-clear-btn:hover::after { background: #475569; }
+.outbound-batch-toggle {
+  flex: 0 0 auto;
+  height: 100%;
+  padding: 0 9px;
+  border: 0;
+  border-left: 1px solid #e5e7eb;
+  border-radius: 0 5px 5px 0;
+  background: #f8fafc;
+  color: #475569;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.outbound-batch-toggle:hover {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.outbound-batch-toggle.active {
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+.outbound-batch-popover {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  z-index: 46;
+  width: min(410px, calc(100vw - 32px));
+  padding: 10px;
+  border: 1px solid #d9e0ea;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.2);
+  display: grid;
+  gap: 8px;
+}
+.outbound-batch-popover.align-right {
+  left: auto;
+  right: 0;
+}
+.outbound-batch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--font-small);
+}
+.outbound-batch-popover textarea {
+  width: 100%;
+  min-height: 148px;
+  max-height: 280px;
+  padding: 8px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.outbound-batch-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 label {
   display: grid;

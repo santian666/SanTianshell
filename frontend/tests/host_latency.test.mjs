@@ -464,3 +464,88 @@ test("端口限速卸载与清空独立规则所使用的 showConfirmModal 正�
   assert.equal(dom.plUninstallBtn.disabled, false);
   assert.equal(dom.plUninstallBtn.textContent, "卸载");
 });
+
+test("节点落地筛选支持单个与批量完整 ip:端口:账号:密码、socks5:// 链接及纯 IP 精准筛选", () => {
+  const nodeHtml = readFileSync(fileURLToPath(new URL("../src/node-mode/index.html", import.meta.url)), "utf8");
+  const nodeMain = readFileSync(fileURLToPath(new URL("../src/node-mode/main.js", import.meta.url)), "utf8");
+
+  assert.match(nodeHtml, /id="nodeBatchSearchToggle"/);
+  assert.match(nodeHtml, /id="nodeBatchSearchPopover"/);
+  assert.match(nodeHtml, /id="nodeBatchSearchInput"/);
+
+  const startFn = nodeMain.indexOf("function formatSocks5Endpoint(");
+  const endFn = nodeMain.indexOf("function nodeLink(");
+  assert.notEqual(startFn, -1);
+  assert.notEqual(endFn, -1);
+  const snippet = nodeMain.slice(startFn, endFn);
+
+  const sampleNodes = [
+    {
+      vpsAlias: "HZ德国",
+      fileName: "q-86.53.65.102.json",
+      tag: "Q-86.53.65.102",
+      outboundIp: "86.53.65.102",
+      outboundPort: 8873,
+      outboundUsername: "N8v1h5w1j9x9",
+      outboundPassword: "d2w0s5b6m2c4",
+    },
+    {
+      vpsAlias: "HZ德国",
+      fileName: "other-auth.json",
+      tag: "OTHER-86.53.65.102",
+      outboundIp: "86.53.65.102",
+      outboundPort: 8873,
+      outboundUsername: "DifferentUser",
+      outboundPassword: "DifferentPass",
+    },
+    {
+      vpsAlias: "dedione-2",
+      fileName: "n1.json",
+      tag: "N1",
+      outboundIp: "86.53.40.78",
+      outboundPort: 8536,
+      outboundUsername: "eFEf0MRg5ucj",
+      outboundPassword: "Wzx1z2pM1LrS",
+    },
+    {
+      vpsAlias: "JP-YXVM",
+      fileName: "n2.json",
+      tag: "N2",
+      outboundIp: "86.53.40.7",
+      outboundPort: 8536,
+      outboundUsername: "user7",
+      outboundPassword: "pass7",
+    },
+  ];
+
+  const state = { nodes: sampleNodes, nodeIndex: new Map(), nodeSearchIndex: new Map() };
+  const fns = vm.runInNewContext(
+    `(() => { ${snippet}\nreturn { rebuildNodeIndex, parseOutboundFilterQueries, matchesNodeOutboundFilter, nodeKey }; })()`,
+    { state },
+  );
+  fns.rebuildNodeIndex();
+
+  const runFilter = (input) => {
+    const queries = fns.parseOutboundFilterQueries(input);
+    return sampleNodes.filter((n) => fns.matchesNodeOutboundFilter(n, state.nodeSearchIndex.get(fns.nodeKey(n)) || "", queries));
+  };
+
+  // 1) 单个完整 ip:端口:账号:密码 只命中账密完全一致的节点，不误匹配同 IP:端口的其他账号
+  const singleExact = runFilter("86.53.65.102:8873:N8v1h5w1j9x9:d2w0s5b6m2c4");
+  assert.deepEqual(singleExact.map((n) => n.fileName), ["q-86.53.65.102.json"]);
+
+  // 2) socks5://账号:密码@ip:端口 格式同样精准命中
+  const urlExact = runFilter("socks5://eFEf0MRg5ucj:Wzx1z2pM1LrS@86.53.40.78:8536");
+  assert.deepEqual(urlExact.map((n) => n.fileName), ["n1.json"]);
+
+  // 3) 批量输入多行完整 ip:端口:账号:密码（跨不同 VPS）精准筛出全部目标节点，且纯 IP 86.53.40.7 不误命中 86.53.40.78
+  const batchHit = runFilter([
+    "86.53.65.102:8873:N8v1h5w1j9x9:d2w0s5b6m2c4",
+    "86.53.40.7",
+  ].join("\n"));
+  assert.deepEqual(batchHit.map((n) => n.fileName), ["q-86.53.65.102.json", "n2.json"]);
+
+  // 4) 单条输入部分 IP 前缀时仍保持即输即搜模糊匹配
+  const partialSingle = runFilter("86.53.40");
+  assert.deepEqual(partialSingle.map((n) => n.fileName), ["n1.json", "n2.json"]);
+});

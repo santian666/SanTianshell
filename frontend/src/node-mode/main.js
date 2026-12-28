@@ -293,22 +293,188 @@ function rebuildVpsIndex() {
   });
 }
 
+function splitHostPortSegments(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  let host = "";
+  let port = "";
+  let rest;
+  if (raw.startsWith("[")) {
+    const m = raw.match(/^\[([^\]]+)\]:(\d+)(?::(.*))?$/);
+    if (!m) return null;
+    host = m[1];
+    port = m[2];
+    rest = m[3];
+  } else {
+    const m = raw.match(/^([^:\s]+):(\d+)(?::(.*))?$/);
+    if (!m) return null;
+    host = m[1];
+    port = m[2];
+    rest = m[3];
+  }
+  let hasUser = false;
+  let user = "";
+  let hasPass = false;
+  let pass = "";
+  if (rest !== undefined) {
+    hasUser = true;
+    const colonIdx = rest.indexOf(":");
+    if (colonIdx >= 0) {
+      user = rest.slice(0, colonIdx);
+      hasPass = true;
+      pass = rest.slice(colonIdx + 1);
+    } else {
+      user = rest;
+    }
+  }
+  return { host, port, hasUser, user, hasPass, pass };
+}
+
+function parseSocks5FilterQuery(rawToken) {
+  let token = String(rawToken || "").trim();
+  if (!token) return null;
+  token = token.replace(/^[\x22\x27\x60]+|[\x22\x27\x60]+$/g, "").trim();
+  if (!token) return null;
+
+  const rawLower = token.toLowerCase();
+  let body = token.replace(/^socks(?:5h?|4a?)?:\/\//i, "").trim();
+  body = body.replace(/\/.*$/, "");
+
+  const atIdx = body.lastIndexOf("@");
+  if (atIdx > 0) {
+    const authPart = body.slice(0, atIdx);
+    const hostPart = body.slice(atIdx + 1);
+    const hp = splitHostPortSegments(hostPart);
+    if (hp && hp.port) {
+      const colonIdx = authPart.indexOf(":");
+      let user = colonIdx >= 0 ? authPart.slice(0, colonIdx) : authPart;
+      let pass = colonIdx >= 0 ? authPart.slice(colonIdx + 1) : "";
+      try { user = decodeURIComponent(user); } catch {}
+      try { pass = decodeURIComponent(pass); } catch {}
+      return {
+        raw: rawLower,
+        display: token,
+        structured: true,
+        host: hp.host.toLowerCase(),
+        port: hp.port,
+        hasUser: true,
+        user: user.toLowerCase(),
+        hasPass: colonIdx >= 0,
+        pass: pass.toLowerCase(),
+      };
+    }
+  }
+
+  const seg = splitHostPortSegments(body);
+  if (seg && seg.port) {
+    return {
+      raw: rawLower,
+      display: token,
+      structured: true,
+      host: seg.host.toLowerCase(),
+      port: seg.port,
+      hasUser: seg.hasUser,
+      user: seg.user.toLowerCase(),
+      hasPass: seg.hasPass,
+      pass: seg.pass.toLowerCase(),
+    };
+  }
+
+  const plain = body.replace(/^\[|\]$/g, "").toLowerCase();
+  return {
+    raw: rawLower,
+    display: token,
+    structured: false,
+    plain,
+    isFullIPv4: /^\d{1,3}(?:\.\d{1,3}){3}$/.test(plain),
+  };
+}
+
+function parseOutboundFilterQueries(rawText) {
+  const text = String(rawText || "").trim();
+  if (!text) return [];
+  const parts = text.split(/[\r\n,;，；\s]+/);
+  const queries = [];
+  const seen = new Set();
+  for (const part of parts) {
+    const q = parseSocks5FilterQuery(part);
+    if (!q) continue;
+    const dedupKey = q.structured
+      ? `s|${q.host}|${q.port}|${q.hasUser ? q.user : "*"}|${q.hasPass ? q.pass : "*"}`
+      : `p|${q.raw}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    queries.push(q);
+  }
+  return queries;
+}
+
+function endpointMatchesSocks5Query(endpoint, searchBlob, query, isBatch) {
+  const outHost = String(endpoint.host || "").trim().replace(/^\[|\]$/g, "").toLowerCase();
+  const outPort = endpoint.port ? String(endpoint.port).trim() : "";
+  const outUser = String(endpoint.user || "").trim().toLowerCase();
+  const outPass = String(endpoint.pass || "").trim().toLowerCase();
+
+  if (query.structured) {
+    if (!outHost || outHost !== query.host) return false;
+    if (!isBatch && !query.hasUser) {
+      if (!outPort.startsWith(query.port)) return false;
+    } else if (outPort !== query.port) {
+      return false;
+    }
+    if (query.hasUser && query.user !== "") {
+      if (!isBatch && !query.hasPass) {
+        if (!outUser.includes(query.user)) return false;
+      } else if (outUser !== query.user) {
+        return false;
+      }
+    }
+    if (query.hasPass && query.pass !== "") {
+      if (outPass !== query.pass) return false;
+    }
+    return true;
+  }
+
+  if (isBatch && query.isFullIPv4) {
+    return outHost === query.plain || String(endpoint.tag || "").toLowerCase() === query.plain;
+  }
+  return searchBlob.includes(query.raw);
+}
+
+function matchesNodeOutboundFilter(node, searchBlob, queries) {
+  if (!queries || !queries.length) return true;
+  const isBatch = queries.length > 1;
+  const endpoint = {
+    host: node?.outboundIp,
+    port: node?.outboundPort,
+    user: node?.outboundUsername,
+    pass: node?.outboundPassword,
+    tag: node?.tag,
+  };
+  return queries.some((q) => endpointMatchesSocks5Query(endpoint, searchBlob, q, isBatch));
+}
+
 function rebuildNodeIndex() {
   state.nodeIndex = new Map();
   state.nodeSearchIndex = new Map();
   state.nodes.forEach((node) => {
     const key = nodeKey(node);
+    const fullOutbound = outboundFull(node);
+    const hostPort = node.outboundIp && node.outboundPort ? `${node.outboundIp}:${node.outboundPort}` : "";
     state.nodeIndex.set(key, node);
     state.nodeSearchIndex.set(key, [
+      fullOutbound,
+      hostPort,
       node.outboundIp,
       node.outboundPort,
       node.outboundUsername,
+      node.outboundPassword,
       node.serverName,
       node.tag,
       node.fileName,
       node.type,
       node.uuid,
-    ].map((item) => String(item || "").toLowerCase()).join(" "));
+    ].map((item) => String(item || "").toLowerCase()).filter(Boolean).join(" "));
   });
 }
 
@@ -1685,9 +1851,11 @@ function renderNodes() {
   const aliasText = el("nodeAliasText")?.value.trim().toLowerCase() || "";
   const vpsIpText = el("nodeVpsIpSearch")?.value.trim().toLowerCase() || "";
   const groupText = el("nodeGroupSearch")?.value.trim().toLowerCase() || "";
-  const outboundText = el("nodeSearch")?.value.trim().toLowerCase() || "";
+  const outboundText = el("nodeSearch")?.value.trim() || "";
   const portText = el("nodePortSearch")?.value.trim() || "";
-  const allNodes = filteredNodes(aliasText, vpsIpText, groupText, outboundText, portText);
+  const outboundQueries = parseOutboundFilterQueries(outboundText);
+  syncNodeOutboundBatchUI(outboundQueries, false);
+  const allNodes = filteredNodes(aliasText, vpsIpText, groupText, outboundText, portText, outboundQueries);
   const pages = Math.max(1, Math.ceil(allNodes.length / state.nodePageSize));
   if (state.nodePage > pages) state.nodePage = pages;
   const start = (state.nodePage - 1) * state.nodePageSize;
@@ -1756,14 +1924,16 @@ function renderNodes() {
       tableCard.scrollLeft = scrollLeft;
     }
   }
-  setText("nodeSummaryText", `共 ${allNodes.length} 条，当前页 ${visibleNodes.length} 条`);
+  const batchSuffix = outboundQueries.length > 1 ? `（批量筛选 ${outboundQueries.length} 项）` : "";
+  setText("nodeSummaryText", `共 ${allNodes.length} 条，当前页 ${visibleNodes.length} 条${batchSuffix}`);
   setText("nodePageText", `第 ${state.nodePage} / ${pages} 页`);
   el("nodePrevPageBtn").disabled = state.nodePage <= 1;
   el("nodeNextPageBtn").disabled = state.nodePage >= pages;
   updateNodeSelectionState();
 }
 
-function filteredNodes(aliasText = "", vpsIpText = "", groupText = "", outboundText = "", portText = "") {
+function filteredNodes(aliasText = "", vpsIpText = "", groupText = "", outboundText = "", portText = "", preParsedQueries = null) {
+  const queries = Array.isArray(preParsedQueries) ? preParsedQueries : parseOutboundFilterQueries(outboundText);
   return state.nodes.filter((node) => {
     const vps = vpsByAlias(node.vpsAlias);
     const group = groupFromNode(node).toLowerCase();
@@ -1771,7 +1941,7 @@ function filteredNodes(aliasText = "", vpsIpText = "", groupText = "", outboundT
     if (aliasText && !String(node.vpsAlias || "").toLowerCase().includes(aliasText)) return false;
     if (vpsIpText && !vpsIp.includes(vpsIpText)) return false;
     if (groupText && !group.includes(groupText)) return false;
-    if (outboundText && !(state.nodeSearchIndex.get(nodeKey(node)) || "").includes(outboundText)) return false;
+    if (queries.length && !matchesNodeOutboundFilter(node, state.nodeSearchIndex.get(nodeKey(node)) || "", queries)) return false;
     if (portText && String(node.listenPort || "") !== portText) return false;
     return true;
   });
@@ -1781,9 +1951,135 @@ function currentFilteredNodes() {
   const aliasText = el("nodeAliasText")?.value.trim().toLowerCase() || "";
   const vpsIpText = el("nodeVpsIpSearch")?.value.trim().toLowerCase() || "";
   const groupText = el("nodeGroupSearch")?.value.trim().toLowerCase() || "";
-  const outboundText = el("nodeSearch")?.value.trim().toLowerCase() || "";
+  const outboundText = el("nodeSearch")?.value.trim() || "";
   const portText = el("nodePortSearch")?.value.trim() || "";
   return filteredNodes(aliasText, vpsIpText, groupText, outboundText, portText);
+}
+
+function syncNodeOutboundBatchUI(queries = null, syncTextarea = true) {
+  const input = el("nodeSearch");
+  const list = Array.isArray(queries) ? queries : parseOutboundFilterQueries(input?.value || "");
+  const toggle = el("nodeBatchSearchToggle");
+  const countEl = el("nodeBatchCountText");
+  const textarea = el("nodeBatchSearchInput");
+  if (toggle) {
+    toggle.textContent = list.length > 1 ? `批量(${list.length})` : "批量";
+    toggle.classList.toggle("active", list.length > 1);
+  }
+  if (countEl) {
+    countEl.textContent = `${list.length} 条`;
+  }
+  if (syncTextarea && textarea && document.activeElement !== textarea) {
+    textarea.value = list.map((q) => q.display).join("\n");
+  }
+}
+
+function setNodeOutboundFilterValue(rawText, triggerRender = true) {
+  const queries = parseOutboundFilterQueries(rawText);
+  const input = el("nodeSearch");
+  const textarea = el("nodeBatchSearchInput");
+  if (input) input.value = queries.map((q) => q.display).join(", ");
+  if (textarea) textarea.value = queries.map((q) => q.display).join("\n");
+  syncNodeOutboundBatchUI(queries, false);
+  if (triggerRender) {
+    state.nodePage = 1;
+    renderNodes();
+  }
+}
+
+function closeNodeBatchPopover() {
+  const combo = el("nodeOutboundCombo");
+  const pop = el("nodeBatchSearchPopover");
+  combo?.classList.remove("open");
+  pop?.classList.add("hidden");
+  pop?.classList.remove("align-right");
+}
+
+function openNodeBatchPopover() {
+  document.querySelectorAll(".filter-combo.open").forEach((combo) => closeFilterCombo(combo));
+  const combo = el("nodeOutboundCombo");
+  const pop = el("nodeBatchSearchPopover");
+  const textarea = el("nodeBatchSearchInput");
+  if (!combo || !pop) return;
+  const queries = parseOutboundFilterQueries(el("nodeSearch")?.value || "");
+  if (textarea) textarea.value = queries.map((q) => q.display).join("\n");
+  syncNodeOutboundBatchUI(queries, false);
+  pop.classList.remove("align-right");
+  combo.classList.add("open");
+  pop.classList.remove("hidden");
+  const rect = combo.getBoundingClientRect();
+  if (rect.left + 400 > window.innerWidth - 16) {
+    pop.classList.add("align-right");
+  }
+  setTimeout(() => textarea?.focus(), 20);
+}
+
+function bindMultiLineFilterPaste(inputId) {
+  const input = el(inputId);
+  if (!input) return;
+  input.addEventListener("paste", (event) => {
+    const pasted = event.clipboardData?.getData("text") || "";
+    if (!/[\r\n\t]/.test(pasted)) return;
+    event.preventDefault();
+    const tokens = pasted.split(/[\r\n,;，；\s]+/).map((s) => s.trim()).filter(Boolean);
+    const normalized = tokens.join(", ");
+    const start = typeof input.selectionStart === "number" ? input.selectionStart : input.value.length;
+    const end = typeof input.selectionEnd === "number" ? input.selectionEnd : input.value.length;
+    const before = input.value.slice(0, start).trim();
+    const after = input.value.slice(end).trim();
+    const merged = [before, normalized, after].filter(Boolean).join(", ");
+    input.value = merged;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+function setupNodeOutboundBatchFilter() {
+  bindMultiLineFilterPaste("nodeSearch");
+  bindMultiLineFilterPaste("deletedFilterKeyword");
+
+  on("nodeSearchClearBtn", "click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setNodeOutboundFilterValue("", true);
+    el("nodeSearch")?.focus();
+  });
+  on("nodeBatchSearchToggle", "click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (el("nodeOutboundCombo")?.classList.contains("open")) {
+      closeNodeBatchPopover();
+    } else {
+      openNodeBatchPopover();
+    }
+  });
+  on("nodeBatchSearchInput", "input", () => {
+    const raw = el("nodeBatchSearchInput")?.value || "";
+    const queries = parseOutboundFilterQueries(raw);
+    if (el("nodeSearch")) el("nodeSearch").value = queries.map((q) => q.display).join(", ");
+    syncNodeOutboundBatchUI(queries, false);
+    state.nodePage = 1;
+    renderNodesDebounced();
+  });
+  on("nodeBatchClearBtn", "click", () => {
+    setNodeOutboundFilterValue("", true);
+    el("nodeBatchSearchInput")?.focus();
+  });
+  on("nodeBatchApplyBtn", "click", () => {
+    const raw = el("nodeBatchSearchInput")?.value || "";
+    setNodeOutboundFilterValue(raw, true);
+    closeNodeBatchPopover();
+  });
+  document.addEventListener("click", (event) => {
+    const combo = el("nodeOutboundCombo");
+    if (combo?.classList.contains("open") && !combo.contains(event.target)) {
+      closeNodeBatchPopover();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && el("nodeOutboundCombo")?.classList.contains("open")) {
+      closeNodeBatchPopover();
+    }
+  });
 }
 
 let lastSelectedInputKey = null;
@@ -4095,7 +4391,7 @@ async function showNodesForAlias(alias) {
   if (el("nodeAliasFilter")) el("nodeAliasFilter").value = "";
   if (el("nodeVpsIpSearch")) el("nodeVpsIpSearch").value = "";
   if (el("nodeGroupSearch")) el("nodeGroupSearch").value = "";
-  if (el("nodeSearch")) el("nodeSearch").value = "";
+  if (el("nodeSearch")) setNodeOutboundFilterValue("", false);
   if (el("nodePortSearch")) el("nodePortSearch").value = "";
   state.nodePage = 1;
   setView("nodes", { skipNodeLoad: true });
@@ -5386,17 +5682,32 @@ function getFilteredDeletedRecords() {
   const alias = el("deletedFilterAlias")?.value.trim().toLowerCase() || "";
   const ip = el("deletedFilterIp")?.value.trim().toLowerCase() || "";
   const group = el("deletedFilterGroup")?.value.trim().toLowerCase() || "";
-  const keyword = el("deletedFilterKeyword")?.value.trim().toLowerCase() || "";
+  const keywordRaw = el("deletedFilterKeyword")?.value.trim() || "";
+  const keywordQueries = parseOutboundFilterQueries(keywordRaw);
   const statusFilter = el("deletedFilterStatus")?.value || "";
   return state.deleted.filter((item) => {
     if (alias && !String(item.vps_alias || "").toLowerCase().includes(alias)) return false;
     if (ip && !String(item.vps_ip || "").toLowerCase().includes(ip)) return false;
     if (group && !String(item.node_group || "").toLowerCase().includes(group)) return false;
-    if (keyword) {
-      const outbound = deletedOutboundText(item).toLowerCase();
+    if (keywordQueries.length) {
+      const outbounds = Array.isArray(item?.config_json?.outbounds) ? item.config_json.outbounds : [];
+      const outboundObj =
+        outbounds.find((o) => o && !["direct", "block", "dns"].includes(String(o.type || "").toLowerCase()) && o.server) ||
+        outbounds[0] ||
+        {};
+      const outboundText = deletedOutboundText(item).toLowerCase();
       const tag = String(item.node_tag || item.filename || "").toLowerCase();
       const port = String(deletedInboundPort(item) || "").toLowerCase();
-      if (!outbound.includes(keyword) && !tag.includes(keyword) && !port.includes(keyword)) {
+      const blob = `${outboundText} ${tag} ${port}`;
+      const isBatch = keywordQueries.length > 1;
+      const endpoint = {
+        host: outboundObj.server,
+        port: outboundObj.server_port,
+        user: outboundObj.username,
+        pass: outboundObj.password,
+        tag: item.node_tag || item.filename,
+      };
+      if (!keywordQueries.some((q) => endpointMatchesSocks5Query(endpoint, blob, q, isBatch))) {
         return false;
       }
     }
@@ -5959,13 +6270,17 @@ on("saveVpsBtn", "click", saveVPS);
 on("vpsAuthMethod", "change", refreshVpsAuthFields);
 on("nodeAliasFilter", "change", loadNodes);
 const renderNodesDebounced = debounce(renderNodes, 120);
+setupNodeOutboundBatchFilter();
 ["nodeAliasText", "nodeVpsIpSearch", "nodeGroupSearch", "nodeSearch", "nodePortSearch"].forEach((id) => on(id, "input", () => {
+  if (id === "nodeSearch") syncNodeOutboundBatchUI(null, true);
   state.nodePage = 1;
   renderNodesDebounced();
 }));
 on("nodeSearchBtn", "click", () => { state.nodePage = 1; renderNodes(); });
 on("nodeClearBtn", "click", () => {
-  ["nodeAliasText", "nodeVpsIpSearch", "nodeGroupSearch", "nodeSearch", "nodePortSearch"].forEach((id) => { if (el(id)) el(id).value = ""; });
+  ["nodeAliasText", "nodeVpsIpSearch", "nodeGroupSearch", "nodePortSearch"].forEach((id) => { if (el(id)) el(id).value = ""; });
+  setNodeOutboundFilterValue("", false);
+  closeNodeBatchPopover();
   state.nodePage = 1;
   loadNodes();
 });

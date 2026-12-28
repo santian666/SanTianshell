@@ -81,7 +81,25 @@
           <div class="filter-field"><label for="nodeAliasText">VPS 别名</label><div class="filter-combo" data-filter-combo="alias"><input id="nodeAliasText" placeholder="选择或输入别名" autocomplete="off" /><button class="filter-combo-clear" type="button" aria-label="清除 VPS 别名"></button><button class="filter-combo-toggle" type="button" aria-label="展开 VPS 别名"></button><div class="filter-combo-menu hidden"></div></div></div>
           <div class="filter-field"><label for="nodeVpsIpSearch">VPS IP</label><div class="filter-combo" data-filter-combo="ip"><input id="nodeVpsIpSearch" placeholder="选择或输入 IP" autocomplete="off" /><button class="filter-combo-clear" type="button" aria-label="清除 VPS IP"></button><button class="filter-combo-toggle" type="button" aria-label="展开 VPS IP"></button><div class="filter-combo-menu hidden"></div></div></div>
           <label>节点组<input id="nodeGroupSearch" placeholder="节点组" /></label>
-          <label>落地<input id="nodeSearch" placeholder="IP或域名" /></label>
+          <div class="filter-field">
+            <label for="nodeSearch">落地</label>
+            <div class="outbound-batch-combo" id="nodeOutboundCombo">
+              <input id="nodeSearch" placeholder="IP 或 ip:端口:账号:密码（可批量粘贴）" autocomplete="off" />
+              <button class="outbound-clear-btn" id="nodeSearchClearBtn" type="button" aria-label="清除落地筛选"></button>
+              <button class="outbound-batch-toggle" id="nodeBatchSearchToggle" type="button" title="展开多行批量输入 ip:端口:账号:密码">批量</button>
+              <div class="outbound-batch-popover hidden" id="nodeBatchSearchPopover">
+                <div class="outbound-batch-head">
+                  <strong>批量筛选落地 SOCKS5</strong>
+                  <span class="muted" id="nodeBatchCountText">0 条</span>
+                </div>
+                <textarea id="nodeBatchSearchInput" rows="7" spellcheck="false" placeholder="每行一条（也支持空格/逗号分隔）：&#10;ip:端口:账号:密码&#10;ip:端口 或 纯 IP&#10;socks5://账号:密码@ip:端口"></textarea>
+                <div class="outbound-batch-actions">
+                  <button class="btn small secondary" id="nodeBatchClearBtn" type="button">清空</button>
+                  <button class="btn small primary" id="nodeBatchApplyBtn" type="button">完成</button>
+                </div>
+              </div>
+            </div>
+          </div>
           <label>端口<input id="nodePortSearch" type="number" placeholder="端口" /></label>
           <label class="hidden">VPS<select id="nodeAliasFilter"></select></label>
           <button class="btn primary" id="nodeSearchBtn">查询</button>
@@ -298,7 +316,7 @@
           <label>VPS 别名<input id="deletedFilterAlias" placeholder="别名筛选" autocomplete="off" /></label>
           <label>VPS IP<input id="deletedFilterIp" placeholder="服务器 IP" autocomplete="off" /></label>
           <label>节点组<input id="deletedFilterGroup" placeholder="节点组" autocomplete="off" /></label>
-          <label>落地 / 标签 / 端口<input id="deletedFilterKeyword" placeholder="落地IP、账号、标签或端口" autocomplete="off" /></label>
+          <label>落地 / 标签 / 端口<input id="deletedFilterKeyword" placeholder="ip:端口:账号:密码（可批量）、标签或端口" autocomplete="off" /></label>
           <label>落地状态<select id="deletedFilterStatus"><option value="">全部状态</option><option value="ok">检测正常 (可恢复)</option><option value="fail">检测失败</option><option value="untested">未检测</option></select></label>
           <button class="btn primary" id="reloadDeletedBtn" type="button">查询</button>
           <button class="btn slate" id="resetDeletedBtn" type="button">重置</button>
